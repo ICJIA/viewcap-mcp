@@ -34,8 +34,12 @@ async function isBlockedIp(hostname) {
   if (CONFIG.LOCALHOST_HOSTS.includes(hostname)) return false;
 
   try {
-    const { address } = await lookup(hostname);
-    return CONFIG.BLOCKED_IP_PREFIXES.some(prefix => address.startsWith(prefix));
+    // Every address the name resolves to must be allowed, not just the
+    // first: a name with one public and one private record is refused.
+    const addresses = await lookup(hostname, { all: true });
+    if (addresses.length === 0) return true;
+    return addresses.some(({ address }) =>
+      CONFIG.BLOCKED_IP_PREFIXES.some(prefix => address.startsWith(prefix)));
   } catch {
     // DNS resolution failed — fail closed (block the request).
     // Let Puppeteer surface a navigation error instead of allowing
@@ -152,9 +156,9 @@ async function _takeScreenshot({ url, width, height, fullPage, waitUntil, waitFo
   let guard = null;
   try {
     page = await getPage(width, height);
-    // With actions, every navigation (redirects and iframes included) is
-    // checked before its request is sent, from the first one on.
-    if (actions) guard = await guardNavigation(page, validateUrl);
+    // Every navigation (redirect hops and iframes included) is checked
+    // before its request is sent, from the first one on.
+    guard = await guardNavigation(page, validateUrl);
     await page.goto(url, { waitUntil, timeout: CONFIG.NAV_TIMEOUT });
 
     // Post-navigation recheck
@@ -261,9 +265,9 @@ async function _captureSelector({ url, selector, width, height, waitUntil, waitF
   let guard = null;
   try {
     page = await getPage(width, height);
-    // With actions, every navigation (redirects and iframes included) is
-    // checked before its request is sent, from the first one on.
-    if (actions) guard = await guardNavigation(page, validateUrl);
+    // Every navigation (redirect hops and iframes included) is checked
+    // before its request is sent, from the first one on.
+    guard = await guardNavigation(page, validateUrl);
     await page.goto(url, { waitUntil, timeout: CONFIG.NAV_TIMEOUT });
 
     // Post-navigation recheck

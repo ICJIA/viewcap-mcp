@@ -479,7 +479,9 @@ An adversarial red/blue team audit was conducted after the initial release. All 
 - **Private IP range blocklist:** All RFC1918 private ranges (`10.x`, `172.16-31.x`, `192.168.x`), IPv4 link-local (`169.254.x`), and IPv6 link-local/unique-local (`fe80:`, `fd00:`) are blocked. This prevents reaching internal network services via alternate IP encodings.
 - **IP resolution:** Hostnames are resolved to IP addresses and checked against blocked ranges, catching hex IPs, octal IPs, IPv6-mapped addresses, and DNS wildcard services.
 - **Fail-closed DNS:** If hostname resolution fails, the request is blocked (not allowed). This prevents DNS poisoning or resolution failures from bypassing IP checks.
-- **Post-navigation recheck:** After page load, the final URL is re-validated to catch HTTP redirects and DNS rebinding attacks.
+- **Every navigation is checked before it is sent:** Requests are intercepted, and every navigation the page makes (the first one, each redirect hop, every iframe) goes through the same URL validation and is aborted before the request leaves if it fails. The capture then fails with `Blocked URL`.
+- **All DNS answers are checked:** A hostname is refused if any address it resolves to is in a blocked range, not only the first.
+- **Post-navigation recheck:** After page load, the final URL is re-validated as well.
 
 ### JavaScript injection
 
@@ -492,7 +494,7 @@ An adversarial red/blue team audit was conducted after the initial release. All 
 
 - **Data, not code.** An action is a type from a fixed list plus a selector, a piece of text, a key name or a number. Each maps to one fixed Puppeteer call. No caller-supplied string is evaluated in the page, and there is no action that takes a script, a URL or an expression.
 - **Strict validation before any page opens.** Unknown types and unknown fields are rejected, not ignored. Selectors must be plain CSS: they are passed to `document.querySelectorAll`, never to Puppeteer's selector engine, and its extensions (`::-p-xpath`, `::-p-text`, `xpath/` or `xpath=`, `pierce`, `text`, `aria`, `>>>`) are refused. `press` takes a single printable character or a key from a short whitelist; no modifier chords.
-- **Navigation is checked before it happens.** When a capture has actions, every navigation the page makes from the first one on (redirects and iframes included) goes through the same URL validation as the original URL and is aborted before the request is sent if it fails, so a click cannot be used to bring a metadata endpoint or a private address into the screenshot. The capture then fails with `Blocked URL`.
+- **A click cannot navigate somewhere a URL could not.** Navigations caused by an action go through the same request-level check as every other navigation (see SSRF prevention): a click cannot be used to bring a metadata endpoint or a private address into the screenshot.
 - **New tabs are closed.** A tab opened by a click (`target="_blank"`, `window.open`) is closed as soon as it appears and is never captured. Its first request may already have been sent; like any image or script a page loads, it is not validated (see Known limitations).
 - **Bounded.** At most 25 actions, 10 s per `wait`, 15 s per element wait, 60 s for all actions together. Each step is cut off at its own limit whatever it is doing, and an element search examines at most 5000 matches in a single pass.
 - **Dialogs are dismissed.** An `alert`/`confirm` opened by a click is dismissed, never answered, so it cannot hang the capture.
@@ -537,8 +539,8 @@ What it can do is what a visitor with a mouse and keyboard can do on that page, 
 
 These were identified in the security audit and are accepted trade-offs:
 
-- **DNS rebinding (partial mitigation):** Post-navigation URL recheck catches most rebinding attacks, but a sufficiently fast rebind between `page.goto()` start and `page.url()` check could theoretically succeed. Full mitigation would require Puppeteer-level DNS pinning, which is not available.
-- **Subresources and captures without actions:** Only navigations are validated, and the request-level check (redirect hops, iframes) is installed only when a capture has `actions`. A page can still make the browser request images, scripts or `fetch` targets at any address, and without `actions` an iframe pointing at a private address is loaded and can appear in the screenshot. Only the top-level URL is checked in that case.
+- **DNS rebinding (partial mitigation):** The URL is validated before each navigation request and again after load, and every address a name resolves to is checked, but Chromium does its own resolution afterwards, so a name that changes its answer between the check and the connection could still get through. Full mitigation would need DNS pinning or a filtering proxy.
+- **Subresources and new tabs are not validated:** Only navigations (including iframes) are checked. A page can still make the browser request images, scripts or `fetch` targets at any address, and the first request of a tab opened by a click can go out before the tab is closed. Those responses are not what the capture shows, apart from an image the page embeds, but the requests are made. Blocking them would also break pages on `localhost` that legitimately call services on a private network.
 - **`--allow-js` exfiltration:** When JS injection is enabled, injected scripts can make arbitrary network requests from the page context. Chromium does not enforce CORS in `page.evaluate()`. This is an accepted trade-off of the `--allow-js` flag.
 - **MCP SDK alpha:** The `@modelcontextprotocol/server` package is currently at v2.0.0-alpha. Will track for stable release.
 

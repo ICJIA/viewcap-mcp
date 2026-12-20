@@ -33,9 +33,9 @@ async function _takeScreencast({ url, duration, interval, waitUntil, waitFor, ac
   try {
     const { width: vw, height: vh } = CONFIG.DEFAULT_VIEWPORT;
     page = await getPage(vw, vh);
-    // With actions, every navigation (redirects and iframes included) is
-    // checked before its request is sent, from the first one on.
-    if (actions) guard = await guardNavigation(page, validateUrl);
+    // Every navigation (redirect hops and iframes included) is checked
+    // before its request is sent, from the first one on.
+    guard = await guardNavigation(page, validateUrl);
     await page.goto(url, { waitUntil, timeout: CONFIG.NAV_TIMEOUT });
 
     // Post-navigation recheck

@@ -6,10 +6,21 @@
 
 - **Page actions.** `take_screenshot`, `capture_selector` and `take_screencast` accept `actions`: an ordered list of `click`, `hover`, `fill`, `press`, `scrollTo`, `wait`, `waitForSelector`, `clearStorage` and `reload` steps, run after the page loads and before the capture. Elements are targeted by plain CSS selector, by visible text, or both. The CLI takes the same list as `--actions '<json>'`.
   - **Not JavaScript injection, and not behind `--allow-js`.** Each action is data mapped to one fixed Puppeteer call; no caller-supplied string is evaluated in the page. Unknown types and fields are rejected.
-  - **A click cannot navigate to a blocked address.** When a capture has actions, every navigation (redirects and iframes included) is validated like the original URL and aborted before the request is sent if it fails. Tabs opened by a click are closed.
+  - **A click cannot navigate to a blocked address**, because of the request-level check below. Tabs opened by a click are closed.
   - Limits: 25 actions, 10 s per `wait`, 15 s per element wait, 60 s in total, each step cut off at its own limit; an element search examines at most 5000 matches. Dialogs opened by an action are dismissed.
 - `get_status` lists the available action types.
+
+### Security
+
+- **Every navigation is validated before its request is sent, on every capture.** Previously only the URL passed in was checked up front, and the final URL after load. Now each redirect hop and each iframe goes through the same check and is aborted if it fails, so a page can no longer redirect to, or frame, a metadata endpoint or private address and have it appear in the screenshot.
+- **A hostname is refused if any address it resolves to is blocked**, not only the first one returned.
+
+### Fixed
+
 - `test/integration`: the `--version` test expects the `viewcap vX (Puppeteer vY)` format the CLI has printed since 0.3.0.
+
+### Tests
+
 - `src/actions.js`, with unit tests for validation and end-to-end tests against real Chromium (real input events, exact-text matching, navigation, storage reset, blocked navigation, CLI).
 
 ## 0.3.0 — 2026-11-17
