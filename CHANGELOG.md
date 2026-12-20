@@ -5,7 +5,7 @@
 ### Security
 
 - **Blocked address ranges are enforced numerically** (`net.BlockList`) instead of by string prefix. This closes gaps in the old check: unique-local addresses outside `fd00:` (the range is fc00::/7), link-local addresses from `fe90:` to `febf:` (fe80::/10), and IPv4-mapped IPv6 forms such as `::ffff:10.0.0.1` or `::ffff:a00:1`, which named a private IPv4 address without matching any prefix.
-- **More ranges, and IPv4 hidden inside IPv6.** 0.0.0.0/8 and 198.18.0.0/15 are blocked, and NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`) addresses are judged by the IPv4 address they carry. 100.64.0.0/10 (carrier-grade NAT, also Tailscale) is deliberately not blocked.
+- **More ranges, and IPv4 hidden inside IPv6.** 0.0.0.0/8 and 198.18.0.0/15 are blocked, and NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`) addresses are judged by the IPv4 address they carry; the local-use NAT64 prefix `64:ff9b:1::/48` is refused whole. 100.64.0.0/10 (carrier-grade NAT, also Tailscale) is deliberately not blocked.
 - **The address a navigation actually connected to is checked.** If a response comes from a blocked address after the hostname passed validation (DNS rebinding), the capture fails instead of returning that page, including when it happens while the screenshot or a screencast frame is being taken. The request has already been made at that point; this stops the contents from being returned.
 
 ## 0.4.0 — 2026-12-20

@@ -111,6 +111,8 @@ describe('isBlockedAddress — numeric classification', () => {
     '0.0.0.0', '0.1.2.3', '198.18.0.1', '198.19.255.255',
     // IPv4 carried inside NAT64 and 6to4 addresses
     '64:ff9b::a00:1', '64:ff9b::10.0.0.1', '64:ff9b::a9fe:a9fe', '2002:a00:1::1', '2002:c0a8:101::', '2002:a9fe:a9fe::1',
+    // local-use NAT64 prefix is refused whole
+    '64:ff9b:1::a9fe:a9fe', '64:ff9b:1::a00:1', '64:ff9b:1::808:808',
     // zone id does not hide a link-local address
     'fe80::1%en0',
     // not an address at all: fail closed
