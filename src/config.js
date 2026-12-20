@@ -89,6 +89,8 @@ export const CONFIG = {
     ['10.0.0.0', 8, 'ipv4'],       // RFC1918
     ['172.16.0.0', 12, 'ipv4'],    // RFC1918
     ['192.168.0.0', 16, 'ipv4'],   // RFC1918
+    ['0.0.0.0', 8, 'ipv4'],        // "this network"; 0.0.0.0 reaches the local host
+    ['198.18.0.0', 15, 'ipv4'],    // benchmarking, not routed publicly
     ['fc00::', 7, 'ipv6'],         // unique-local (fc00::/7, not just fd00:)
     ['fe80::', 10, 'ipv6'],        // link-local
   ],

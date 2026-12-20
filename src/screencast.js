@@ -68,6 +68,8 @@ async function _takeScreencast({ url, duration, interval, waitUntil, waitFor, ac
         clip: { x: 0, y: 0, width: vw, height: vh },
       });
 
+      // Checked per frame: a page can navigate between frames.
+      assertNoBlockedNavigation(guard);
       frames.push(buffer);
       log('debug', `Screencast: captured frame ${i + 1}/${maxFrames}`);
     }
