@@ -85,6 +85,10 @@ before(async () => {
           document.addEventListener('keydown', (e) => { if (e.key === 'Enter') mark('ok-key'); });
           addEventListener('scroll', () => { if (scrollY > 1000) mark('ok-scroll'); });
         </script></body></html>`);
+    } else if (req.url === '/redirect') {
+      res.statusCode = 302;
+      res.setHeader('location', `http://localhost:${srv.address().port}/secret`);
+      res.end();
     } else if (req.url === '/framed') {
       // An iframe pointing at the "blocked" host, present from page load.
       res.end(`<html><body><div id="marks">m</div><iframe src="http://localhost:${srv.address().port}/secret"></iframe></body></html>`);
@@ -241,7 +245,7 @@ describe('page actions', () => {
     try {
       secretHits = 0;
       await assert.rejects(
-        captureSelector({ url: `${base}/framed`, selector: '#marks', width: 800, height: 600, waitUntil: 'load', waitFor: 800, selectorTimeout: 2000, actions: [{ type: 'wait', ms: 10 }] }),
+        captureSelector({ url: `${base}/framed`, selector: '#marks', width: 800, height: 600, waitUntil: 'load', waitFor: 800, selectorTimeout: 2000 }),
         /Blocked URL/
       );
       assert.equal(secretHits, 0, 'the blocked iframe must never reach the server');
@@ -251,8 +255,22 @@ describe('page actions', () => {
   });
 
   it('leaves allowed and inline iframes alone', { timeout: 60_000 }, async () => {
-    const content = await captureSelector({ url: `${base}/frame-ok`, selector: '#marks', width: 800, height: 600, waitUntil: 'load', waitFor: 300, selectorTimeout: 2000, actions: [{ type: 'wait', ms: 10 }] });
+    const content = await captureSelector({ url: `${base}/frame-ok`, selector: '#marks', width: 800, height: 600, waitUntil: 'load', waitFor: 300, selectorTimeout: 2000 });
     assert.equal(content[0].type, 'image');
+  });
+
+  it('stops a redirect to a blocked address before the request is sent, with no actions at all', { timeout: 60_000 }, async () => {
+    CONFIG.BLOCKED_HOSTNAMES.push('localhost');
+    try {
+      secretHits = 0;
+      await assert.rejects(
+        takeScreenshot({ url: `${base}/redirect`, width: 800, height: 600, fullPage: false, waitUntil: 'load', waitFor: 0 }),
+        /Blocked URL|ERR_BLOCKED_BY_CLIENT/
+      );
+      assert.equal(secretHits, 0, 'the redirect target must never be requested');
+    } finally {
+      CONFIG.BLOCKED_HOSTNAMES.pop();
+    }
   });
 
   it('closes a tab opened by a click and still captures the original page', { timeout: 60_000 }, async () => {

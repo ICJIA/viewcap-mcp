@@ -255,9 +255,10 @@ function withDeadline(promise, ms) {
 }
 
 // ─── Navigation guard ──────────────────────────────────────────────
-// A click can navigate. With the guard installed (before the first
-// navigation, when a capture has actions), every navigation request the page
-// makes — main frame or iframe, redirects included — goes through the same
+// Installed on every capture before the first navigation (a click can
+// navigate, but so can a redirect or an iframe on a page with no actions at
+// all). Every navigation request the page makes — main frame or iframe,
+// redirects included — goes through the same
 // URL check as the original URL and is aborted before the request is sent if
 // it fails. The post-step recheck alone would only notice after the request
 // had gone out, and would not see iframes at all.
