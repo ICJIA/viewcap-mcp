@@ -66,6 +66,11 @@ export const CONFIG = {
   ACTIONS_BUDGET_MS: 60_000,
   ACTION_TEXT_MAX_LENGTH: 200,
   ACTION_VALUE_MAX_LENGTH: 2000,
+  // Element search: how many matches of a selector are examined, how much
+  // of each one's text is read, and the slack a step gets beyond its wait.
+  ACTION_MAX_ELEMENTS: 5000,
+  ACTION_LABEL_MAX_LENGTH: 2000,
+  ACTION_STEP_GRACE_MS: 5000,
   MAX_SCREENCAST_FRAMES: 20,
   MAX_SCREENCAST_DURATION: 60,
   // A common desktop size (and cheaper per viewport than the old 1072×1072).

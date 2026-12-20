@@ -49,9 +49,10 @@ function fail(index, type, message) {
   return new ActionError(`Action ${index + 1} (${type}): ${message}`);
 }
 
-// Plain CSS only. Puppeteer's own selector extensions (::-p-xpath, ::-p-text,
-// "xpath/", "pierce/", ">>>" …) are queries, not code, but they are a larger
-// surface than this feature needs; `text` covers matching by visible text.
+// Plain CSS only. Selectors are handed to document.querySelectorAll (never to
+// Puppeteer's selector engine), so its extensions would not work anyway; they
+// are refused up front so the caller gets a clear message. Puppeteer accepts
+// both "name/" and "name=" prefixes for its query handlers.
 function checkSelector(selector, index, type) {
   if (typeof selector !== 'string' || selector.trim() === '') {
     throw fail(index, type, 'selector must be a non-empty string');
@@ -59,7 +60,7 @@ function checkSelector(selector, index, type) {
   if (selector.length > CONFIG.SELECTOR_MAX_LENGTH) {
     throw fail(index, type, 'selector too long');
   }
-  if (/::-p-|>>>|^\s*(xpath|pierce|text|aria)\//i.test(selector)) {
+  if (/::-p-|>>>|^\s*(xpath|pierce|text|aria)\s*[=/]/i.test(selector)) {
     throw fail(index, type, 'only plain CSS selectors are allowed');
   }
 }
@@ -143,40 +144,51 @@ export function validateActions(actions) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
-// The only functions this module ever runs inside the page. They are fixed
-// here — nothing from the caller is interpolated into them.
-const readLabel = (el) => [el.innerText ?? el.textContent ?? '', el.value ?? '', el.getAttribute('aria-label') ?? ''];
+// ─── In-page functions ─────────────────────────────────────────────
+// The only code this module ever runs inside the page. Each is fixed here;
+// caller values reach them as serialized arguments (data), never as source.
+
+// First visible element matching `selector` — and `text`, when given: an
+// element whose label equals it exactly wins over one that merely contains
+// it, so "5×" does not pick "0.5×". One pass over at most `cap` elements, so
+// the cost is bounded however broad the selector is. Returns null if none.
+const findInPage = (selector, text, cap, labelCap) => {
+  const norm = (s) => String(s ?? '').slice(0, labelCap).replace(/\s+/g, ' ').trim();
+  const want = text === null ? null : norm(text);
+  let partial = null;
+  let seen = 0;
+  for (const el of document.querySelectorAll(selector)) {
+    if (++seen > cap) break;
+    const box = el.getBoundingClientRect();
+    if (box.width === 0 || box.height === 0) continue;
+    const style = getComputedStyle(el);
+    if (style.visibility === 'hidden' || style.display === 'none') continue;
+    if (want === null) return el;
+    const labels = [el.innerText ?? el.textContent, el.value, el.getAttribute('aria-label')].map(norm);
+    if (labels.includes(want)) return el;
+    if (!partial && labels.some((l) => l.includes(want))) partial = el;
+  }
+  return partial;
+};
 const readTagName = (el) => el.tagName;
 const clearWebStorage = () => {
   try { localStorage.clear(); } catch { /* storage unavailable */ }
   try { sessionStorage.clear(); } catch { /* storage unavailable */ }
 };
 
-// First visible element matching `selector` (and `text`, when given). With
-// text, an element whose label equals it exactly wins over one that merely
-// contains it — "5×" must not click "0.5×". Polls until `timeout`.
+// Polls findInPage until it returns an element or `timeout` passes.
 async function locate(page, { selector, text, timeout }) {
   const deadline = Date.now() + timeout;
   for (;;) {
     // A query can fail while the page is mid-navigation (a previous click);
     // treat that as "nothing yet" and keep polling.
-    const handles = await page.$$(selector).catch(() => []);
-    let partial = null;
-    let found = null;
-    for (const handle of handles) {
-      if (found || !(await handle.isVisible().catch(() => false))) continue;
-      if (text === undefined) { found = handle; continue; }
-      const labels = (await handle.evaluate(readLabel).catch(() => [])).map(squash);
-      if (labels.includes(squash(text))) found = handle;
-      else if (!partial && labels.some((l) => l.includes(squash(text)))) partial = handle;
-    }
-    const chosen = found ?? partial;
-    for (const handle of handles) {
-      if (handle !== chosen) handle.dispose().catch(() => {});
-    }
-    if (chosen) return chosen;
+    const handle = await page
+      .evaluateHandle(findInPage, selector, text ?? null, CONFIG.ACTION_MAX_ELEMENTS, CONFIG.ACTION_LABEL_MAX_LENGTH)
+      .catch(() => null);
+    const el = handle?.asElement() ?? null;
+    if (el) return el;
+    handle?.dispose().catch(() => {});
     if (Date.now() >= deadline) {
       throw new ActionError(`no visible element matched within ${timeout}ms`);
     }
@@ -225,23 +237,50 @@ async function runStep(page, action) {
   }
 }
 
-// A click can navigate. Every main-frame navigation the page attempts while
-// actions run goes through the same URL check as the original URL, and is
-// aborted before the request is sent if it fails — the post-step recheck
-// below alone would only notice after the request had gone out.
-async function guardNavigation(page, validateUrl) {
+// Longest a step may run: its own wait plus room for the input itself.
+function stepLimit(action) {
+  if (action.type === 'wait') return action.ms + CONFIG.ACTION_STEP_GRACE_MS;
+  if (action.type === 'reload') return CONFIG.NAV_TIMEOUT + CONFIG.ACTION_STEP_GRACE_MS;
+  return (action.timeout ?? 0) + CONFIG.ACTION_STEP_GRACE_MS;
+}
+
+// Rejects when `ms` passes, whatever the step is doing. The caller closes the
+// page on any failure, which is what actually stops the abandoned work.
+function withDeadline(promise, ms) {
+  let timer;
+  const expiry = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new ActionError('timed out')), Math.max(0, ms));
+  });
+  return Promise.race([promise, expiry]).finally(() => clearTimeout(timer));
+}
+
+// ─── Navigation guard ──────────────────────────────────────────────
+// A click can navigate. With the guard installed (before the first
+// navigation, when a capture has actions), every navigation request the page
+// makes — main frame or iframe, redirects included — goes through the same
+// URL check as the original URL and is aborted before the request is sent if
+// it fails. The post-step recheck alone would only notice after the request
+// had gone out, and would not see iframes at all.
+const WEB_SCHEMES = /^https?:/i;
+
+export async function guardNavigation(page, validateUrl) {
   const state = { blocked: false };
   await page.setRequestInterception(true);
   page.on('request', async (req) => {
     if (req.isInterceptResolutionHandled()) return;
     try {
-      if (req.isNavigationRequest() && req.frame() === page.mainFrame()) {
-        try {
-          await validateUrl(req.url());
-        } catch {
-          state.blocked = true;
-          await req.abort('blockedbyclient');
-          return;
+      if (req.isNavigationRequest()) {
+        const isMain = req.frame() === page.mainFrame();
+        // An iframe may hold about:blank, srcdoc, data: or blob: content,
+        // which makes no network request; the main frame gets the full check.
+        if (isMain || WEB_SCHEMES.test(req.url())) {
+          try {
+            await validateUrl(req.url());
+          } catch {
+            state.blocked = true;
+            await req.abort('blockedbyclient');
+            return;
+          }
         }
       }
       await req.continue();
@@ -251,12 +290,13 @@ async function guardNavigation(page, validateUrl) {
   });
   // A dialog would block the page forever; nothing here can answer one.
   page.on('dialog', (dialog) => { dialog.dismiss().catch(() => {}); });
+  // A click can open a new tab (target=_blank, window.open). It is never
+  // captured and is not covered by this page's interception, so close it.
+  page.on('popup', (popup) => { popup?.close().catch(() => {}); });
   return state;
 }
 
-// A stopped navigation is reported, not swallowed: the capture would
-// otherwise show the page the caller was trying to leave.
-const BLOCKED_MESSAGE = 'Blocked URL: an action tried to navigate to a blocked address';
+const BLOCKED_MESSAGE = 'Blocked URL: the page tried to navigate to a blocked address';
 
 export function assertNoBlockedNavigation(state) {
   if (state?.blocked) throw new ActionError(BLOCKED_MESSAGE);
@@ -269,23 +309,22 @@ export function explainFailure(state, err) {
   return state?.blocked ? new ActionError(BLOCKED_MESSAGE) : err;
 }
 
-// Runs a validated action list against a loaded page. `validateUrl` is the
-// caller's URL check (capture.js), applied to every navigation. Returns the
-// guard state; the caller passes it to assertNoBlockedNavigation() once more
-// just before capturing, since a navigation can start after the last step.
-export async function runActions(page, actions, { validateUrl }) {
-  if (!actions || actions.length === 0) return null;
-  const guard = await guardNavigation(page, validateUrl);
+// Runs a validated action list against a loaded page. `guard` is the state
+// from guardNavigation(), installed by the caller before the page loaded;
+// `validateUrl` is the caller's URL check (capture.js).
+export async function runActions(page, actions, { validateUrl, guard }) {
+  if (!actions || actions.length === 0) return;
 
   const started = Date.now();
   for (let i = 0; i < actions.length; i++) {
     const action = actions[i];
-    if (Date.now() - started > CONFIG.ACTIONS_BUDGET_MS) {
+    const remaining = CONFIG.ACTIONS_BUDGET_MS - (Date.now() - started);
+    if (remaining <= 0) {
       throw fail(i, action.type, `actions exceeded the ${CONFIG.ACTIONS_BUDGET_MS / 1000}s time budget`);
     }
     log('debug', `Action ${i + 1}/${actions.length}: ${action.type}`);
     try {
-      await runStep(page, action);
+      await withDeadline(runStep(page, action), Math.min(remaining, stepLimit(action)));
     } catch (err) {
       // Our own messages are safe to return; anything else (Puppeteer
       // internals, protocol errors) is reduced to a generic failure.
@@ -297,5 +336,4 @@ export async function runActions(page, actions, { validateUrl }) {
     assertNoBlockedNavigation(guard);
     await validateUrl(page.url());
   }
-  return guard;
 }

@@ -361,7 +361,7 @@ viewcap --allow-js capture http://localhost:3000 --js "document.querySelector('.
 viewcap --verbose capture http://localhost:3000 -o debug.png
 
 # Versions and help (plain `viewcap` at a terminal shows help too)
-viewcap --version     # viewcap v0.3.0 (Puppeteer v24.x)
+viewcap --version     # viewcap v0.4.0 (Puppeteer v24.x)
 viewcap --help        # also shows the active vision tier
 ```
 
@@ -491,9 +491,10 @@ An adversarial red/blue team audit was conducted after the initial release. All 
 `actions` lets a caller click, type and press keys without the `--allow-js` flag, so it is deliberately narrow:
 
 - **Data, not code.** An action is a type from a fixed list plus a selector, a piece of text, a key name or a number. Each maps to one fixed Puppeteer call. No caller-supplied string is evaluated in the page, and there is no action that takes a script, a URL or an expression.
-- **Strict validation before any page opens.** Unknown types and unknown fields are rejected, not ignored. Selectors must be plain CSS (Puppeteer's `::-p-xpath`, `::-p-text`, `xpath/`, `pierce/` and `>>>` extensions are refused). `press` takes a single printable character or a key from a short whitelist; no modifier chords.
-- **Navigation is checked before it happens.** While actions run, every main-frame navigation the page attempts goes through the same URL validation as the original URL and is aborted before the request is sent if it fails, so a click cannot be used to reach a metadata endpoint or a private address. The capture then fails with `Blocked URL`.
-- **Bounded.** At most 25 actions, 10 s per `wait`, 15 s per element wait, 60 s for all actions together.
+- **Strict validation before any page opens.** Unknown types and unknown fields are rejected, not ignored. Selectors must be plain CSS: they are passed to `document.querySelectorAll`, never to Puppeteer's selector engine, and its extensions (`::-p-xpath`, `::-p-text`, `xpath/` or `xpath=`, `pierce`, `text`, `aria`, `>>>`) are refused. `press` takes a single printable character or a key from a short whitelist; no modifier chords.
+- **Navigation is checked before it happens.** When a capture has actions, every navigation the page makes from the first one on (redirects and iframes included) goes through the same URL validation as the original URL and is aborted before the request is sent if it fails, so a click cannot be used to bring a metadata endpoint or a private address into the screenshot. The capture then fails with `Blocked URL`.
+- **New tabs are closed.** A tab opened by a click (`target="_blank"`, `window.open`) is closed as soon as it appears and is never captured. Its first request may already have been sent; like any image or script a page loads, it is not validated (see Known limitations).
+- **Bounded.** At most 25 actions, 10 s per `wait`, 15 s per element wait, 60 s for all actions together. Each step is cut off at its own limit whatever it is doing, and an element search examines at most 5000 matches in a single pass.
 - **Dialogs are dismissed.** An `alert`/`confirm` opened by a click is dismissed, never answered, so it cannot hang the capture.
 
 What it can do is what a visitor with a mouse and keyboard can do on that page, including submitting a form the page offers. Point it only at pages where that is acceptable.
@@ -537,6 +538,7 @@ What it can do is what a visitor with a mouse and keyboard can do on that page, 
 These were identified in the security audit and are accepted trade-offs:
 
 - **DNS rebinding (partial mitigation):** Post-navigation URL recheck catches most rebinding attacks, but a sufficiently fast rebind between `page.goto()` start and `page.url()` check could theoretically succeed. Full mitigation would require Puppeteer-level DNS pinning, which is not available.
+- **Subresources and captures without actions:** Only navigations are validated, and the request-level check (redirect hops, iframes) is installed only when a capture has `actions`. A page can still make the browser request images, scripts or `fetch` targets at any address, and without `actions` an iframe pointing at a private address is loaded and can appear in the screenshot. Only the top-level URL is checked in that case.
 - **`--allow-js` exfiltration:** When JS injection is enabled, injected scripts can make arbitrary network requests from the page context. Chromium does not enforce CORS in `page.evaluate()`. This is an accepted trade-off of the `--allow-js` flag.
 - **MCP SDK alpha:** The `@modelcontextprotocol/server` package is currently at v2.0.0-alpha. Will track for stable release.
 

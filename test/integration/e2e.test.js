@@ -85,6 +85,15 @@ before(async () => {
           document.addEventListener('keydown', (e) => { if (e.key === 'Enter') mark('ok-key'); });
           addEventListener('scroll', () => { if (scrollY > 1000) mark('ok-scroll'); });
         </script></body></html>`);
+    } else if (req.url === '/framed') {
+      // An iframe pointing at the "blocked" host, present from page load.
+      res.end(`<html><body><div id="marks">m</div><iframe src="http://localhost:${srv.address().port}/secret"></iframe></body></html>`);
+    } else if (req.url === '/frame-ok') {
+      res.end('<html><body><div id="marks">m</div><iframe srcdoc="<p>inline</p>"></iframe><iframe src="/next"></iframe></body></html>');
+    } else if (req.url === '/popup') {
+      res.end(`<html><body><div id="marks">m</div><a id="pop" target="_blank" href="/next">new tab</a></body></html>`);
+    } else if (req.url === '/many') {
+      res.end('<html><body><div id="marks">m</div>' + '<span>x</span>'.repeat(20000) + '</body></html>');
     } else if (req.url === '/next') {
       res.end('<html><body><h1 id="arrived">arrived</h1></body></html>');
     } else {
@@ -227,6 +236,41 @@ describe('page actions', () => {
     }
   });
 
+  it('blocks an iframe to a blocked address, even one present at page load', { timeout: 60_000 }, async () => {
+    CONFIG.BLOCKED_HOSTNAMES.push('localhost');
+    try {
+      secretHits = 0;
+      await assert.rejects(
+        captureSelector({ url: `${base}/framed`, selector: '#marks', width: 800, height: 600, waitUntil: 'load', waitFor: 800, selectorTimeout: 2000, actions: [{ type: 'wait', ms: 10 }] }),
+        /Blocked URL/
+      );
+      assert.equal(secretHits, 0, 'the blocked iframe must never reach the server');
+    } finally {
+      CONFIG.BLOCKED_HOSTNAMES.pop();
+    }
+  });
+
+  it('leaves allowed and inline iframes alone', { timeout: 60_000 }, async () => {
+    const content = await captureSelector({ url: `${base}/frame-ok`, selector: '#marks', width: 800, height: 600, waitUntil: 'load', waitFor: 300, selectorTimeout: 2000, actions: [{ type: 'wait', ms: 10 }] });
+    assert.equal(content[0].type, 'image');
+  });
+
+  it('closes a tab opened by a click and still captures the original page', { timeout: 60_000 }, async () => {
+    const content = await captureSelector({ url: `${base}/popup`, selector: '#marks', width: 800, height: 600, waitUntil: 'load', waitFor: 300, selectorTimeout: 2000, actions: [{ type: 'click', selector: '#pop' }, { type: 'wait', ms: 500 }] });
+    assert.equal(content[0].type, 'image');
+    const pages = await (await import('../../src/browser.js'))._test.pageCount();
+    assert.equal(pages <= 1, true, `popup should be closed, ${pages} pages open`);
+  });
+
+  it('a broad selector that matches nothing fails within its timeout, not after scanning forever', { timeout: 60_000 }, async () => {
+    const t = Date.now();
+    await assert.rejects(
+      captureSelector({ url: `${base}/many`, selector: '#marks', width: 800, height: 600, waitUntil: 'load', waitFor: 0, selectorTimeout: 2000, actions: [{ type: 'click', selector: '*', text: 'not on the page', timeout: 500 }] }),
+      /Action 1 \(click\): no visible element matched within 500ms/
+    );
+    assert.ok(Date.now() - t < 8000, `took ${Date.now() - t}ms`);
+  });
+
   it('rejects an invalid action list before opening a page', { timeout: 15_000 }, async () => {
     await assert.rejects(shot([{ type: 'evaluate', value: 'alert(1)' }]), /unknown type/);
   });
@@ -265,7 +309,7 @@ describe('bin routing (restart.js)', () => {
     const r = await runBin(['--version'], 10_000);
     assert.equal(r.timedOut, false, '--version must not hang as an MCP server');
     assert.equal(r.code, 0);
-    assert.equal(r.stdout.trim(), PKG.version);
+    assert.match(r.stdout.trim(), new RegExp(`^viewcap v${PKG.version.replaceAll('.', '\\.')} \\(Puppeteer v[\\d.]+\\)$`));
   });
 
   it('viewcap --allow-js capture <url> runs the CLI capture, not the server', { timeout: 90_000 }, async () => {

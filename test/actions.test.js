@@ -73,7 +73,8 @@ describe('validateActions — targets', () => {
   });
 
   it('rejects Puppeteer selector extensions — plain CSS only', () => {
-    for (const selector of ['::-p-xpath(//a)', 'div ::-p-text(hi)', 'xpath///a', 'pierce/a', 'text/Start', 'aria/Start', 'a >>> b']) {
+    for (const selector of ['::-p-xpath(//a)', 'div ::-p-text(hi)', 'xpath///a', 'pierce/a', 'text/Start', 'aria/Start', 'a >>> b',
+      'xpath=//a', 'pierce=a', 'text=Start', 'aria=Start', ' XPath = //a']) {
       assert.throws(() => validateActions([{ type: 'click', selector }]), /only plain CSS selectors/, selector);
     }
   });

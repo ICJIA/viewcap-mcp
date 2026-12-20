@@ -4,7 +4,7 @@ import fs from 'fs';
 import { CONFIG, log } from './config.js';
 import { getPage, closePage } from './browser.js';
 import { fitBuffer } from './vision.js';
-import { validateActions, runActions, assertNoBlockedNavigation, explainFailure } from './actions.js';
+import { validateActions, runActions, guardNavigation, assertNoBlockedNavigation, explainFailure } from './actions.js';
 
 // Import validation helpers and shared queue from capture.js
 import { _test, enqueue } from './capture.js';
@@ -33,13 +33,16 @@ async function _takeScreencast({ url, duration, interval, waitUntil, waitFor, ac
   try {
     const { width: vw, height: vh } = CONFIG.DEFAULT_VIEWPORT;
     page = await getPage(vw, vh);
+    // With actions, every navigation (redirects and iframes included) is
+    // checked before its request is sent, from the first one on.
+    if (actions) guard = await guardNavigation(page, validateUrl);
     await page.goto(url, { waitUntil, timeout: CONFIG.NAV_TIMEOUT });
 
     // Post-navigation recheck
     await validateUrl(page.url());
 
     // Page actions (click, fill, …) run first; waitFor then lets the result settle.
-    guard = actions ? await runActions(page, actions, { validateUrl }) : null;
+    if (actions) await runActions(page, actions, { validateUrl, guard });
 
     if (waitFor > 0) {
       await new Promise(r => setTimeout(r, Math.min(waitFor, CONFIG.WAIT_FOR_MAX)));

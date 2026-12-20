@@ -7,7 +7,7 @@ import { createHash } from 'crypto';
 import { CONFIG, getVisionLimits } from './config.js';
 import { maxTileHeight, fitBuffer } from './vision.js';
 import { getPage, closePage } from './browser.js';
-import { validateActions, runActions, assertNoBlockedNavigation, explainFailure } from './actions.js';
+import { validateActions, runActions, guardNavigation, assertNoBlockedNavigation, explainFailure } from './actions.js';
 
 let allowJs = false;
 export function setAllowJs(flag) { allowJs = flag; }
@@ -152,13 +152,16 @@ async function _takeScreenshot({ url, width, height, fullPage, waitUntil, waitFo
   let guard = null;
   try {
     page = await getPage(width, height);
+    // With actions, every navigation (redirects and iframes included) is
+    // checked before its request is sent, from the first one on.
+    if (actions) guard = await guardNavigation(page, validateUrl);
     await page.goto(url, { waitUntil, timeout: CONFIG.NAV_TIMEOUT });
 
     // Post-navigation recheck
     await validateUrl(page.url());
 
     // Page actions (click, fill, …) run first; waitFor then lets the result settle.
-    guard = actions ? await runActions(page, actions, { validateUrl }) : null;
+    if (actions) await runActions(page, actions, { validateUrl, guard });
 
     if (waitFor > 0) {
       await new Promise(r => setTimeout(r, Math.min(waitFor, CONFIG.WAIT_FOR_MAX)));
@@ -258,13 +261,16 @@ async function _captureSelector({ url, selector, width, height, waitUntil, waitF
   let guard = null;
   try {
     page = await getPage(width, height);
+    // With actions, every navigation (redirects and iframes included) is
+    // checked before its request is sent, from the first one on.
+    if (actions) guard = await guardNavigation(page, validateUrl);
     await page.goto(url, { waitUntil, timeout: CONFIG.NAV_TIMEOUT });
 
     // Post-navigation recheck
     await validateUrl(page.url());
 
     // Page actions (click, fill, …) run first; waitFor then lets the result settle.
-    guard = actions ? await runActions(page, actions, { validateUrl }) : null;
+    if (actions) await runActions(page, actions, { validateUrl, guard });
 
     if (waitFor > 0) {
       await new Promise(r => setTimeout(r, Math.min(waitFor, CONFIG.WAIT_FOR_MAX)));

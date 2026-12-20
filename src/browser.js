@@ -96,6 +96,8 @@ export async function shutdown() {
 
 export const _test = {
   isBrowserRunning: () => browser !== null,
+  // Open tabs, not counting the blank one Chromium starts with.
+  pageCount: async () => (browser ? (await browser.pages()).filter((p) => p.url() !== 'about:blank').length : 0),
 };
 
 process.on('exit', () => { shutdown(); });
