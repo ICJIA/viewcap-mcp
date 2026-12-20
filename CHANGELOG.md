@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1 — 2026-12-20
+
+### Security
+
+- **Blocked address ranges are enforced numerically** (`net.BlockList`) instead of by string prefix. This closes gaps in the old check: unique-local addresses outside `fd00:` (the range is fc00::/7), link-local addresses from `fe90:` to `febf:` (fe80::/10), and IPv4-mapped IPv6 forms such as `::ffff:10.0.0.1` or `::ffff:a00:1`, which named a private IPv4 address without matching any prefix.
+- **The address a navigation actually connected to is checked.** If a response comes from a blocked address after the hostname passed validation (DNS rebinding), the capture fails instead of returning that page. The request has already been made at that point; this stops the contents from being returned.
+
 ## 0.4.0 — 2026-12-20
 
 ### Added

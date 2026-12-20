@@ -480,7 +480,8 @@ An adversarial red/blue team audit was conducted after the initial release. All 
 - **IP resolution:** Hostnames are resolved to IP addresses and checked against blocked ranges, catching hex IPs, octal IPs, IPv6-mapped addresses, and DNS wildcard services.
 - **Fail-closed DNS:** If hostname resolution fails, the request is blocked (not allowed). This prevents DNS poisoning or resolution failures from bypassing IP checks.
 - **Every navigation is checked before it is sent:** Requests are intercepted, and every navigation the page makes (the first one, each redirect hop, every iframe) goes through the same URL validation and is aborted before the request leaves if it fails. The capture then fails with `Blocked URL`.
-- **All DNS answers are checked:** A hostname is refused if any address it resolves to is in a blocked range, not only the first.
+- **All DNS answers are checked, numerically:** A hostname is refused if any address it resolves to is in a blocked range (169.254.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7, fe80::/10). Addresses are classified as numbers, not by string prefix, so IPv4-mapped IPv6 forms such as `::ffff:10.0.0.1` and `::ffff:a00:1` are judged as the IPv4 address they stand for.
+- **The connected address is checked too:** If a navigation response turns out to have come from a blocked address (a name that changed its answer after the check), the capture fails instead of returning that page.
 - **Post-navigation recheck:** After page load, the final URL is re-validated as well.
 
 ### JavaScript injection

@@ -264,7 +264,7 @@ function withDeadline(promise, ms) {
 // had gone out, and would not see iframes at all.
 const WEB_SCHEMES = /^https?:/i;
 
-export async function guardNavigation(page, validateUrl) {
+export async function guardNavigation(page, validateUrl, isBlockedAddress) {
   const state = { blocked: false };
   await page.setRequestInterception(true);
   page.on('request', async (req) => {
@@ -289,6 +289,19 @@ export async function guardNavigation(page, validateUrl) {
       // Request already gone (page closed, navigation superseded).
     }
   });
+  // Defence in depth against DNS rebinding: the check above judges the name,
+  // but Chromium resolves it again to connect. If a navigation response came
+  // from a blocked address after all, the request has been made, but the
+  // capture fails rather than returning that page's contents.
+  if (isBlockedAddress) {
+    page.on('response', (res) => {
+      try {
+        if (!res.request().isNavigationRequest()) return;
+        const ip = res.remoteAddress()?.ip;
+        if (ip && isBlockedAddress(ip)) state.blocked = true;
+      } catch { /* response already gone */ }
+    });
+  }
   // A dialog would block the page forever; nothing here can answer one.
   page.on('dialog', (dialog) => { dialog.dismiss().catch(() => {}); });
   // A click can open a new tab (target=_blank, window.open). It is never
