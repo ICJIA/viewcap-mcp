@@ -7,6 +7,7 @@ import { createHash } from 'crypto';
 import { CONFIG, getVisionLimits } from './config.js';
 import { maxTileHeight, fitBuffer } from './vision.js';
 import { getPage, closePage } from './browser.js';
+import { validateActions, runActions, assertNoBlockedNavigation, explainFailure } from './actions.js';
 
 let allowJs = false;
 export function setAllowJs(flag) { allowJs = flag; }
@@ -134,8 +135,9 @@ function calculateTilePositions(imageHeight, tileHeight) {
 
 // ─── take_screenshot ───────────────────────────────────────────────
 
-async function _takeScreenshot({ url, width, height, fullPage, waitUntil, waitFor, javascript, directory }) {
+async function _takeScreenshot({ url, width, height, fullPage, waitUntil, waitFor, actions, javascript, directory }) {
   await validateUrl(url);
+  if (actions !== undefined && actions !== null) actions = validateActions(actions);
 
   let outputDir;
   if (directory) {
@@ -147,6 +149,7 @@ async function _takeScreenshot({ url, width, height, fullPage, waitUntil, waitFo
 
   let buffer;
   let page;
+  let guard = null;
   try {
     page = await getPage(width, height);
     await page.goto(url, { waitUntil, timeout: CONFIG.NAV_TIMEOUT });
@@ -154,9 +157,13 @@ async function _takeScreenshot({ url, width, height, fullPage, waitUntil, waitFo
     // Post-navigation recheck
     await validateUrl(page.url());
 
+    // Page actions (click, fill, …) run first; waitFor then lets the result settle.
+    guard = actions ? await runActions(page, actions, { validateUrl }) : null;
+
     if (waitFor > 0) {
       await new Promise(r => setTimeout(r, Math.min(waitFor, CONFIG.WAIT_FOR_MAX)));
     }
+    assertNoBlockedNavigation(guard);
 
     if (javascript !== undefined && javascript !== null) {
       handleJsInjection(javascript);
@@ -164,6 +171,8 @@ async function _takeScreenshot({ url, width, height, fullPage, waitUntil, waitFo
     }
 
     buffer = await page.screenshot({ fullPage, type: 'png', encoding: 'binary' });
+  } catch (err) {
+    throw explainFailure(guard, err);
   } finally {
     if (page) await closePage(page);
   }
@@ -228,8 +237,9 @@ async function _takeScreenshot({ url, width, height, fullPage, waitUntil, waitFo
 
 // ─── capture_selector ──────────────────────────────────────────────
 
-async function _captureSelector({ url, selector, width, height, waitUntil, waitFor, selectorTimeout, directory }) {
+async function _captureSelector({ url, selector, width, height, waitUntil, waitFor, selectorTimeout, actions, directory }) {
   await validateUrl(url);
+  if (actions !== undefined && actions !== null) actions = validateActions(actions);
 
   if (selector.length > CONFIG.SELECTOR_MAX_LENGTH) {
     throw new Error('Selector too long');
@@ -245,6 +255,7 @@ async function _captureSelector({ url, selector, width, height, waitUntil, waitF
 
   let buffer;
   let page;
+  let guard = null;
   try {
     page = await getPage(width, height);
     await page.goto(url, { waitUntil, timeout: CONFIG.NAV_TIMEOUT });
@@ -252,9 +263,13 @@ async function _captureSelector({ url, selector, width, height, waitUntil, waitF
     // Post-navigation recheck
     await validateUrl(page.url());
 
+    // Page actions (click, fill, …) run first; waitFor then lets the result settle.
+    guard = actions ? await runActions(page, actions, { validateUrl }) : null;
+
     if (waitFor > 0) {
       await new Promise(r => setTimeout(r, Math.min(waitFor, CONFIG.WAIT_FOR_MAX)));
     }
+    assertNoBlockedNavigation(guard);
 
     const el = await page.waitForSelector(selector, {
       timeout: Math.min(selectorTimeout, CONFIG.SELECTOR_TIMEOUT_MAX),
@@ -265,6 +280,8 @@ async function _captureSelector({ url, selector, width, height, waitUntil, waitF
     }
 
     buffer = await el.screenshot({ type: 'png', encoding: 'binary' });
+  } catch (err) {
+    throw explainFailure(guard, err);
   } finally {
     if (page) await closePage(page);
   }

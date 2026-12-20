@@ -59,6 +59,13 @@ export const CONFIG = {
   SELECTOR_TIMEOUT_DEFAULT: 5_000,
   SELECTOR_TIMEOUT_MAX: 15_000,
   SELECTOR_MAX_LENGTH: 1000,
+  // Page actions (src/actions.js): steps per capture, the longest single
+  // `wait`, the time all steps may take together, and string caps.
+  MAX_ACTIONS: 25,
+  ACTION_WAIT_MAX: 10_000,
+  ACTIONS_BUDGET_MS: 60_000,
+  ACTION_TEXT_MAX_LENGTH: 200,
+  ACTION_VALUE_MAX_LENGTH: 2000,
   MAX_SCREENCAST_FRAMES: 20,
   MAX_SCREENCAST_DURATION: 60,
   // A common desktop size (and cheaper per viewport than the old 1072×1072).

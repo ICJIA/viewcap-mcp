@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Page actions.** `take_screenshot`, `capture_selector` and `take_screencast` accept `actions`: an ordered list of `click`, `hover`, `fill`, `press`, `scrollTo`, `wait`, `waitForSelector`, `clearStorage` and `reload` steps, run after the page loads and before the capture. Elements are targeted by plain CSS selector, by visible text, or both. The CLI takes the same list as `--actions '<json>'`.
+  - **Not JavaScript injection, and not behind `--allow-js`.** Each action is data mapped to one fixed Puppeteer call; no caller-supplied string is evaluated in the page. Unknown types and fields are rejected.
+  - **A click cannot navigate to a blocked address.** While actions run, every main-frame navigation is validated like the original URL and aborted before the request is sent if it fails.
+  - Limits: 25 actions, 10 s per `wait`, 15 s per element wait, 60 s in total. Dialogs opened by an action are dismissed.
+- `get_status` lists the available action types.
+- `src/actions.js`, with unit tests for validation and end-to-end tests against real Chromium (real input events, exact-text matching, navigation, storage reset, blocked navigation, CLI).
+
 ## 0.3.0 — 2026-11-17
 
 ### Changed

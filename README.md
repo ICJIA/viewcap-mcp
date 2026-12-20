@@ -175,6 +175,7 @@ Captures a full-page or viewport screenshot with automatic tiling.
 | `fullPage` | boolean | true | Capture full scrollable page with automatic tiling |
 | `waitUntil` | string | `domcontentloaded` | Page load event: `load`, `domcontentloaded`, `networkidle0`, `networkidle2` |
 | `waitFor` | number | 0 | Additional delay in ms after page load (max 30000) |
+| `actions` | array | — | Clicks, typing and key presses to perform before the capture; see [Page actions](#page-actions). No `--allow-js` needed |
 | `javascript` | string | — | JS to evaluate before capture (requires `--allow-js` flag) |
 | `directory` | string | — | Save PNGs to this directory; returns file paths instead of base64 |
 
@@ -195,6 +196,7 @@ Captures a screenshot of a specific DOM element by CSS selector.
 | `waitUntil` | string | `domcontentloaded` | Page load event |
 | `waitFor` | number | 0 | Additional delay in ms after page load (max 30000) |
 | `selectorTimeout` | number | 5000 | Max ms to wait for selector to appear (max 15000) |
+| `actions` | array | — | Clicks, typing and key presses to perform before the capture; see [Page actions](#page-actions). No `--allow-js` needed |
 | `directory` | string | — | Save PNG to this directory; returns file path instead of base64 |
 
 **Returns:** Single base64 PNG image content block (resized, if needed, to fit the vision tier), or file path if `directory` is set.
@@ -210,12 +212,46 @@ Captures multiple frames of a web page over time. Captures the top 1280x800 view
 | `interval` | number | 2 | Seconds between frames (min 0.5) |
 | `waitUntil` | string | `domcontentloaded` | Page load event |
 | `waitFor` | number | 0 | Pre-capture delay in ms (max 30000) |
+| `actions` | array | — | Clicks, typing and key presses to perform before the capture; see [Page actions](#page-actions). No `--allow-js` needed |
 | `javascript` | string | — | JS to execute before first frame (requires `--allow-js` flag) |
 | `directory` | string | — | Save frames + animated WebP to this directory |
 
 **Returns:** Array of base64 PNG image content blocks (one per frame), or file paths if `directory` is set. When saving to directory, also generates an animated WebP.
 
 **Limits:** Maximum 20 frames per screencast, maximum 60 seconds duration.
+
+### Page actions
+
+`take_screenshot`, `capture_selector` and `take_screencast` all accept `actions`: an ordered list of interactions to perform after the page loads and before the capture. Use it to get a page into the state you want to see: start a game, open a menu, submit a form, dismiss a banner.
+
+```json
+[
+  { "type": "click", "text": "Start Game" },
+  { "type": "fill", "selector": "input[name=q]", "value": "viewcap" },
+  { "type": "press", "key": "Enter" },
+  { "type": "waitForSelector", "selector": ".results" }
+]
+```
+
+| Type | Fields | What it does |
+|------|--------|--------------|
+| `click` | `selector` and/or `text`, `timeout` | Clicks the first visible match with a real mouse click |
+| `hover` | `selector` and/or `text`, `timeout` | Moves the mouse over it |
+| `fill` | `selector`, `value`, `timeout` | Replaces the contents of an input or textarea by typing; picks the option with that value in a `<select>` |
+| `press` | `key` | Presses one key: a single printable character, or `Enter`, `Space`, `Tab`, `Escape`, `Backspace`, `Delete`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp`, `PageDown` |
+| `scrollTo` | `selector` and/or `text`, `timeout` | Scrolls the element into view |
+| `wait` | `ms` | Pauses (max 10000 ms) |
+| `waitForSelector` | `selector` and/or `text`, `timeout`, `hidden` | Waits for a visible match, or with `hidden: true` for it to disappear |
+| `clearStorage` | — | Clears the page's localStorage and sessionStorage |
+| `reload` | — | Reloads the page |
+
+- **`selector`** is plain CSS. **`text`** matches an element's visible text, value or `aria-label`; an exact match wins over a partial one, so `"5×"` does not click `"0.5×"`. With `text` alone, `click` and `hover` search buttons, links and similar controls.
+- **`timeout`** is how long to wait for the target to appear: default 5000 ms, max 15000.
+- **Order:** page load → actions → `waitFor` delay → capture. On a single-page app, start with a `waitForSelector` (or a short `wait`) so the page is interactive before the first click.
+- A failing step stops the capture and says which one: `Action 2 (click): no visible element matched within 5000ms`.
+- A click may navigate; the new page is captured. Captures share one browser profile, so `clearStorage` followed by `reload` gives a page with saved state a clean start.
+
+**This is not JavaScript injection.** Each action is data, mapped to one fixed browser command; nothing you pass is evaluated as code in the page. It is always available and does not need `--allow-js`. See [Page actions (security)](#page-actions-security).
 
 ### `get_status`
 
@@ -314,6 +350,10 @@ viewcap capture https://example.com -d ./screenshots
 # Screencast: capture frames over time
 viewcap screencast http://localhost:3000 --duration 10 --interval 2 -d ./recordings
 
+# Click and type before capturing (no --allow-js needed)
+viewcap capture http://localhost:3000 --no-full-page -o playing.png \
+  --actions '[{"type":"click","text":"Start Game"},{"type":"waitForSelector","selector":"canvas"}]'
+
 # With JS injection
 viewcap --allow-js capture http://localhost:3000 --js "document.querySelector('.modal').remove()" -o clean.png
 
@@ -353,12 +393,13 @@ node --test test/url-validation.test.js
 npm run test:integration
 ```
 
-The unit suite (106 tests) covers:
+The unit suite covers:
 - **URL validation** — scheme whitelist, hostname blocklist, metadata endpoint blocking
 - **Directory validation** — path traversal prevention, symlink escape detection
 - **Tiling logic** — tile positions, overlap, max-tile cap, edge cases
 - **Config constants** — sanity checks on all configuration values
 - **JS injection gate** — disabled by default, enabled with `--allow-js`
+- **Page actions** — every action type's fields and bounds, unknown types and fields rejected, plain-CSS-only selectors, key whitelist
 - **IP blocking** — localhost bypass, external hostname resolution, RFC1918 prefix coverage (all 172.16-31.x, 10.x, 192.168.x, fe80:, fd00:), public IP boundary checks
 - **CLI input validation** — clampInt/clampFloat with NaN, Infinity, out-of-range, OOM-level dimensions, boundary cases
 - **Symlink escape** — /tmp→/etc symlink attack, realpath verification on macOS
@@ -416,6 +457,7 @@ src/
 ├── browser.js .......... Singleton Puppeteer lifecycle + idle cleanup
 ├── capture.js .......... Screenshot, resize, tile, selector capture
 ├── screencast.js ....... Multi-frame capture + animated WebP
+├── actions.js .......... Page actions: validation + click/fill/press/… runner
 ├── restart.js .......... Auto-restart wrapper with exponential backoff
 ├── cli.js .............. Commander-based standalone CLI
 ├── routing.js .......... CLI vs MCP-server invocation detection
@@ -443,6 +485,18 @@ An adversarial red/blue team audit was conducted after the initial release. All 
 
 - **Disabled by default.** The `javascript` parameter is rejected unless the server is launched with `--allow-js`.
 - When enabled, every script execution is logged to stderr with a SHA-256 hash for audit traceability.
+
+### Page actions (security)
+
+`actions` lets a caller click, type and press keys without the `--allow-js` flag, so it is deliberately narrow:
+
+- **Data, not code.** An action is a type from a fixed list plus a selector, a piece of text, a key name or a number. Each maps to one fixed Puppeteer call. No caller-supplied string is evaluated in the page, and there is no action that takes a script, a URL or an expression.
+- **Strict validation before any page opens.** Unknown types and unknown fields are rejected, not ignored. Selectors must be plain CSS (Puppeteer's `::-p-xpath`, `::-p-text`, `xpath/`, `pierce/` and `>>>` extensions are refused). `press` takes a single printable character or a key from a short whitelist; no modifier chords.
+- **Navigation is checked before it happens.** While actions run, every main-frame navigation the page attempts goes through the same URL validation as the original URL and is aborted before the request is sent if it fails, so a click cannot be used to reach a metadata endpoint or a private address. The capture then fails with `Blocked URL`.
+- **Bounded.** At most 25 actions, 10 s per `wait`, 15 s per element wait, 60 s for all actions together.
+- **Dialogs are dismissed.** An `alert`/`confirm` opened by a click is dismissed, never answered, so it cannot hang the capture.
+
+What it can do is what a visitor with a mouse and keyboard can do on that page, including submitting a form the page offers. Point it only at pages where that is acceptable.
 
 ### Directory traversal prevention
 
@@ -472,6 +526,9 @@ An adversarial red/blue team audit was conducted after the initial release. All 
 | `waitFor` delay | 30s max | Zod schema + capture.js |
 | Selector wait timeout | 15s max | Zod schema + capture.js |
 | Selector string length | 1000 chars max | capture.js |
+| Page actions per capture | 25 max | Zod schema + actions.js |
+| Page actions total time | 60s max | actions.js |
+| `wait` action | 10s max | Zod schema + actions.js |
 | Viewport dimensions | 2576px max | Zod schema + CLI clamp |
 | Browser idle shutdown | 60s | browser.js |
 

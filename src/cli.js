@@ -52,6 +52,16 @@ function clampInt(val, min, max, fallback) {
   return Math.max(min, Math.min(max, n));
 }
 
+// --actions takes the same list the MCP `actions` parameter does, as JSON.
+// actions.js validates the contents; this only has to parse it.
+function parseActions(json) {
+  try {
+    return JSON.parse(json);
+  } catch {
+    throw new Error('--actions must be valid JSON (an array of action objects)');
+  }
+}
+
 function clampFloat(val, min, max, fallback) {
   const n = parseFloat(val);
   if (isNaN(n) || !isFinite(n)) return fallback;
@@ -68,6 +78,7 @@ program
   .option('--wait-until <event>', 'Page load event', 'domcontentloaded')
   .option('--wait-for <ms>', 'Additional delay in ms', '0')
   .option('--js <code>', 'JavaScript to evaluate before capture')
+  .option('--actions <json>', 'JSON array of page actions to run before capture, e.g. \'[{"type":"click","text":"Start"}]\'')
   .option('-d, --directory <path>', 'Save tiles to directory instead of single file')
   .action(async (url, opts) => {
     applyGlobalOptions(program.opts());
@@ -82,6 +93,7 @@ program
       };
 
       if (opts.js) params.javascript = opts.js;
+      if (opts.actions) params.actions = parseActions(opts.actions);
       if (opts.directory) params.directory = opts.directory;
 
       const content = await takeScreenshot(params);
@@ -124,6 +136,7 @@ program
   .option('--wait-until <event>', 'Page load event', 'domcontentloaded')
   .option('--wait-for <ms>', 'Additional delay in ms', '0')
   .option('--selector-timeout <ms>', 'Max ms to wait for selector', '5000')
+  .option('--actions <json>', 'JSON array of page actions to run before capture, e.g. \'[{"type":"click","text":"Start"}]\'')
   .option('-d, --directory <path>', 'Save to directory instead of single file')
   .action(async (url, selector, opts) => {
     applyGlobalOptions(program.opts());
@@ -137,6 +150,8 @@ program
         waitFor: clampInt(opts.waitFor, 0, CONFIG.WAIT_FOR_MAX, 0),
         selectorTimeout: clampInt(opts.selectorTimeout, 0, CONFIG.SELECTOR_TIMEOUT_MAX, CONFIG.SELECTOR_TIMEOUT_DEFAULT),
       };
+
+      if (opts.actions) params.actions = parseActions(opts.actions);
 
       if (opts.directory) params.directory = opts.directory;
 
@@ -172,6 +187,7 @@ program
   .option('--wait-until <event>', 'Page load event', 'domcontentloaded')
   .option('--wait-for <ms>', 'Additional delay in ms', '0')
   .option('--js <code>', 'JavaScript to execute before first frame')
+  .option('--actions <json>', 'JSON array of page actions to run before capture, e.g. \'[{"type":"click","text":"Start"}]\'')
   .action(async (url, opts) => {
     applyGlobalOptions(program.opts());
     try {
@@ -185,6 +201,7 @@ program
       };
 
       if (opts.js) params.javascript = opts.js;
+      if (opts.actions) params.actions = parseActions(opts.actions);
 
       const content = await takeScreencast(params);
 
