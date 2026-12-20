@@ -81,6 +81,24 @@ export const CONFIG = {
     'metadata.google.internal',
     'metadata.azure.com',
   ],
+  // Address ranges viewcap will not connect to, as [network, prefix length,
+  // family]. Enforced numerically (net.BlockList) in capture.js, so every
+  // spelling of an address is covered, including IPv4-mapped IPv6.
+  BLOCKED_SUBNETS: [
+    ['169.254.0.0', 16, 'ipv4'],   // link-local (cloud metadata)
+    ['10.0.0.0', 8, 'ipv4'],       // RFC1918
+    ['172.16.0.0', 12, 'ipv4'],    // RFC1918
+    ['192.168.0.0', 16, 'ipv4'],   // RFC1918
+    ['0.0.0.0', 8, 'ipv4'],        // "this network"; 0.0.0.0 reaches the local host
+    ['198.18.0.0', 15, 'ipv4'],    // benchmarking, not routed publicly
+    ['fc00::', 7, 'ipv6'],         // unique-local (fc00::/7, not just fd00:)
+    ['fe80::', 10, 'ipv6'],        // link-local
+    // Local-use NAT64 (RFC 8215). Where the IPv4 address sits depends on the
+    // operator's prefix length, so the whole range is refused, not unwrapped.
+    ['64:ff9b:1::', 48, 'ipv6'],
+  ],
+  // Superseded by BLOCKED_SUBNETS; no longer used for enforcement. A string
+  // prefix misses fc00::/8, fe90:–febf: and IPv4-mapped IPv6 forms.
   BLOCKED_IP_PREFIXES: [
     '169.254.',                // IPv4 link-local (AWS metadata)
     '10.',                     // RFC1918 Class A private

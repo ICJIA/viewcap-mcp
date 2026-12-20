@@ -8,7 +8,7 @@ import { validateActions, runActions, guardNavigation, assertNoBlockedNavigation
 
 // Import validation helpers and shared queue from capture.js
 import { _test, enqueue } from './capture.js';
-const { validateUrl, validateOutputDir, handleJsInjection } = _test;
+const { validateUrl, validateOutputDir, handleJsInjection, isBlockedAddress } = _test;
 
 export function takeScreencast(params) {
   return enqueue(() => _takeScreencast(params));
@@ -35,7 +35,7 @@ async function _takeScreencast({ url, duration, interval, waitUntil, waitFor, ac
     page = await getPage(vw, vh);
     // Every navigation (redirect hops and iframes included) is checked
     // before its request is sent, from the first one on.
-    guard = await guardNavigation(page, validateUrl);
+    guard = await guardNavigation(page, validateUrl, isBlockedAddress);
     await page.goto(url, { waitUntil, timeout: CONFIG.NAV_TIMEOUT });
 
     // Post-navigation recheck
@@ -68,6 +68,8 @@ async function _takeScreencast({ url, duration, interval, waitUntil, waitFor, ac
         clip: { x: 0, y: 0, width: vw, height: vh },
       });
 
+      // Checked per frame: a page can navigate between frames.
+      assertNoBlockedNavigation(guard);
       frames.push(buffer);
       log('debug', `Screencast: captured frame ${i + 1}/${maxFrames}`);
     }

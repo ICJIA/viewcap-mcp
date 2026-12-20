@@ -3,6 +3,7 @@ import path from 'path';
 import os from 'os';
 import fs from 'fs';
 import { lookup } from 'dns/promises';
+import { BlockList, isIP } from 'net';
 import { createHash } from 'crypto';
 import { CONFIG, getVisionLimits } from './config.js';
 import { maxTileHeight, fitBuffer } from './vision.js';
@@ -30,6 +31,64 @@ export function captureSelector(params) {
 
 // ─── URL Validation ────────────────────────────────────────────────
 
+const blockList = new BlockList();
+for (const [network, prefix, family] of CONFIG.BLOCKED_SUBNETS) {
+  blockList.addSubnet(network, prefix, family);
+}
+
+// True if an IP address (any textual form) is in a blocked range. Anything
+// that is not an IP address at all is treated as blocked. An IPv6 address
+// that carries an IPv4 address inside it is judged as that IPv4 address:
+// IPv4-mapped (::ffff:10.0.0.1, ::ffff:a00:1), NAT64 (64:ff9b::/96) and 6to4
+// (2002::/16). NAT64 is how IPv6-only networks reach ordinary sites, so it is
+// unwrapped rather than refused outright.
+function isBlockedAddress(address) {
+  const family = isIP(address);
+  if (family === 4) return blockList.check(address, 'ipv4');
+  if (family !== 6) return true;
+  const embedded = embeddedIPv4(address);
+  if (embedded) return blockList.check(embedded, 'ipv4');
+  return blockList.check(address, 'ipv6');
+}
+
+// The 16 bytes of an IPv6 address (already validated by net.isIP), or null.
+function ipv6Bytes(address) {
+  let text = address.toLowerCase().split('%')[0];
+  // A dotted IPv4 tail (::ffff:1.2.3.4) becomes two hex groups.
+  const tail = /(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(text);
+  if (tail) {
+    const [a, b2, c, d] = tail.slice(1).map(Number);
+    text = text.slice(0, tail.index) + ((a << 8) | b2).toString(16) + ':' + ((c << 8) | d).toString(16);
+  }
+  const [head, rest] = text.split('::');
+  const left = head ? head.split(':') : [];
+  const right = rest ? rest.split(':') : [];
+  const fill = text.includes('::') ? 8 - left.length - right.length : 0;
+  const groups = [...left, ...Array(Math.max(0, fill)).fill('0'), ...right];
+  if (groups.length !== 8) return null;
+  const bytes = [];
+  for (const g of groups) {
+    const n = parseInt(g, 16);
+    if (Number.isNaN(n) || n < 0 || n > 0xffff) return null;
+    bytes.push(n >> 8, n & 255);
+  }
+  return bytes;
+}
+
+// The IPv4 address an IPv6 address stands for, or null if it stands for none.
+function embeddedIPv4(address) {
+  const b = ipv6Bytes(address);
+  if (!b) return null;
+  const zero = (from, to) => b.slice(from, to).every((x) => x === 0);
+  // ::ffff:a.b.c.d — IPv4-mapped
+  if (zero(0, 10) && b[10] === 0xff && b[11] === 0xff) return b.slice(12).join('.');
+  // 64:ff9b::a.b.c.d — NAT64 well-known prefix
+  if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && zero(4, 12)) return b.slice(12).join('.');
+  // 2002:AABB:CCDD::/48 — 6to4
+  if (b[0] === 0x20 && b[1] === 0x02) return b.slice(2, 6).join('.');
+  return null;
+}
+
 async function isBlockedIp(hostname) {
   if (CONFIG.LOCALHOST_HOSTS.includes(hostname)) return false;
 
@@ -38,8 +97,7 @@ async function isBlockedIp(hostname) {
     // first: a name with one public and one private record is refused.
     const addresses = await lookup(hostname, { all: true });
     if (addresses.length === 0) return true;
-    return addresses.some(({ address }) =>
-      CONFIG.BLOCKED_IP_PREFIXES.some(prefix => address.startsWith(prefix)));
+    return addresses.some(({ address }) => isBlockedAddress(address));
   } catch {
     // DNS resolution failed — fail closed (block the request).
     // Let Puppeteer surface a navigation error instead of allowing
@@ -158,7 +216,7 @@ async function _takeScreenshot({ url, width, height, fullPage, waitUntil, waitFo
     page = await getPage(width, height);
     // Every navigation (redirect hops and iframes included) is checked
     // before its request is sent, from the first one on.
-    guard = await guardNavigation(page, validateUrl);
+    guard = await guardNavigation(page, validateUrl, isBlockedAddress);
     await page.goto(url, { waitUntil, timeout: CONFIG.NAV_TIMEOUT });
 
     // Post-navigation recheck
@@ -178,6 +236,8 @@ async function _takeScreenshot({ url, width, height, fullPage, waitUntil, waitFo
     }
 
     buffer = await page.screenshot({ fullPage, type: 'png', encoding: 'binary' });
+    // A blocked address can show up while the shot is taken; never return it.
+    assertNoBlockedNavigation(guard);
   } catch (err) {
     throw explainFailure(guard, err);
   } finally {
@@ -267,7 +327,7 @@ async function _captureSelector({ url, selector, width, height, waitUntil, waitF
     page = await getPage(width, height);
     // Every navigation (redirect hops and iframes included) is checked
     // before its request is sent, from the first one on.
-    guard = await guardNavigation(page, validateUrl);
+    guard = await guardNavigation(page, validateUrl, isBlockedAddress);
     await page.goto(url, { waitUntil, timeout: CONFIG.NAV_TIMEOUT });
 
     // Post-navigation recheck
@@ -290,6 +350,7 @@ async function _captureSelector({ url, selector, width, height, waitUntil, waitF
     }
 
     buffer = await el.screenshot({ type: 'png', encoding: 'binary' });
+    assertNoBlockedNavigation(guard);
   } catch (err) {
     throw explainFailure(guard, err);
   } finally {
@@ -320,4 +381,5 @@ export const _test = {
   calculateTilePositions,
   handleJsInjection,
   isBlockedIp,
+  isBlockedAddress,
 };
