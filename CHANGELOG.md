@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.1 — 2026-12-21
+
+### Documentation
+
+- **The audit table in the README says which findings are closed and which are open.** Ten are closed. One is open: WebSocket connections are outside viewcap's request check and are refused by Chromium's Local Network Access rule, not by viewcap. The Node version requirement is listed as a finding of its own.
+
+### Changed
+
+- `.nvmrc` names Node 24. The requirement is unchanged from 0.5.0: Node 22.12 or later.
+
 ## 0.5.0 — 2026-12-21
 
 A security release, from a red/blue team audit of 0.4.3. The findings and what was done about each are in the README under Security.
