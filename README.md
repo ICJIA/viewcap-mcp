@@ -33,7 +33,7 @@ ViewCap replaces Chrome MCP's screenshot capability with a purpose-built, reliab
 
 ### Prerequisites
 
-- **Node.js >= 22.12** (check with `node --version`)
+- **Node.js >= 22.12** (check with `node --version`). The repository's `.nvmrc` names Node 24, the current long-term-support line: `nvm use` picks it up
 - **Claude Code**, **Cursor**, or any MCP-compatible client
 
 ### Option 1: npx (recommended, no install needed)
