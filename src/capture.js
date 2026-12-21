@@ -180,7 +180,10 @@ async function navigationPolicy(startUrl) {
       } catch {
         return true;
       }
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return true; // data:, blob:
+      // ws: and wss: are judged like http: and https:. Chromium does not
+      // hand WebSocket connections to request interception today, so this
+      // only takes effect if it ever does; see the README's Known limitations.
+      if (!['http:', 'https:', 'ws:', 'wss:'].includes(parsed.protocol)) return true; // data:, blob:
       if (verdicts.has(parsed.origin)) return verdicts.get(parsed.origin);
       let ok = true;
       if (CONFIG.BLOCKED_HOSTNAMES.includes(parsed.hostname) || await isLoopbackUrl(url) || await isBlockedIp(parsed.hostname)) ok = false;

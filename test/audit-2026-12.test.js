@@ -45,6 +45,9 @@ describe('navigationPolicy: a public page cannot take a capture to this machine'
     assert.equal(await p.allowsSubresource('http://192.168.1.1/x.png'), false);
     assert.equal(await p.allowsSubresource('http://169.254.169.254/latest/meta-data/'), false);
     assert.equal(await p.allowsSubresource('http://metadata.google.internal/'), false);
+    assert.equal(await p.allowsSubresource('ws://127.0.0.1:9229/'), false);
+    assert.equal(await p.allowsSubresource('wss://192.168.1.1/'), false);
+    assert.equal(await p.allowsSubresource('wss://93.184.216.34/socket'), true);
     assert.equal(await p.allowsSubresource('http://93.184.216.34/a.css'), true);
     assert.equal(await p.allowsSubresource('data:image/png;base64,AAAA'), true);
   });
