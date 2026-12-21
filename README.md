@@ -8,7 +8,7 @@
 
 A lightweight local MCP server that does one thing well: takes screenshots of web pages optimized for Claude Vision.
 
-**New in 0.3: sized for current Claude models.** Claude 4.7 and later (Opus 4.7 through 5.5, Sonnet 5 and 5.5, Haiku 5.5, Fable 5.x) read images at up to 2576 px and 4784 visual tokens, more than double the old limit viewcap was built around. viewcap now captures real desktop widths (default 1280×800, up to 2576) and sizes every image to what the model reads at full resolution. See [Image sizing for Claude](#image-sizing-for-claude).
+**Sized for current Claude models.** Claude 4.7 and later (Opus 4.7 through 5.5, Sonnet 5 and 5.5, Haiku 5.5, Fable 5.x) read images at up to 2576 px and 4784 visual tokens. viewcap captures real desktop widths (default 1280×800, up to 2576) and sizes every image to what the model reads at full resolution. See [Image sizing for Claude](#image-sizing-for-claude).
 
 ## Why?
 
@@ -21,6 +21,8 @@ ViewCap replaces Chrome MCP's screenshot capability with a purpose-built, reliab
 - Captures full-page screenshots, tiled so each image fits what Claude reads at full resolution (up to 2576 px / 4784 visual tokens on Claude 4.7+)
 - Captures specific DOM elements by CSS selector
 - Captures multi-frame screencasts with animated WebP export
+- Clicks, types and presses keys before a capture, to get a page into the state you want to see ([Page actions](#page-actions))
+- Works on `localhost` dev servers (IPv4 and IPv6) and public sites; refuses private-network and cloud-metadata addresses
 - Returns base64 PNG images directly into your Claude conversation
 - Optionally saves screenshots to disk as PNG files
 - Standalone CLI for use outside of MCP clients
@@ -75,7 +77,7 @@ claude mcp add viewcap -s project -- npx -y @icjia/viewcap
 
 ```bash
 # Point directly at the source (for development)
-claude mcp add viewcap -s user -- node /absolute/path/to/viewcap-mcp/src/server.js
+claude mcp add viewcap -s user -- node /absolute/path/to/viewcap-mcp/src/restart.js
 ```
 
 ### With JavaScript injection enabled
@@ -84,9 +86,9 @@ claude mcp add viewcap -s user -- node /absolute/path/to/viewcap-mcp/src/server.
 claude mcp add viewcap -s user -- npx -y @icjia/viewcap --allow-js
 ```
 
-### Manual config (edit settings.json directly)
+### Manual config
 
-If you prefer, edit `~/.claude/settings.json`:
+`claude mcp add` writes this for you. To write it by hand, put it in `~/.claude.json` (all projects) or in a `.mcp.json` file at the root of a project (that project only):
 
 ```json
 {
@@ -181,7 +183,7 @@ Captures a full-page or viewport screenshot with automatic tiling.
 
 **Returns:** Array of base64 PNG image content blocks (one per tile), or file paths if `directory` is set.
 
-**Tiling:** Full-page screenshots too tall for one image are split into tiles with 50px overlap for context continuity. Each tile is as tall as the vision tier allows for the page's width (2576 px at 1280 wide on the high tier), so a typical page needs half as many tiles as before. Maximum 8 tiles per screenshot. See [Image sizing for Claude](#image-sizing-for-claude).
+**Tiling:** Full-page screenshots too tall for one image are split into tiles with 50px overlap for context continuity. Each tile is as tall as the vision tier allows for the page's width (2576 px at 1280 wide on the high tier). Maximum 8 tiles per screenshot; a page taller than that is cut off after the eighth. See [Image sizing for Claude](#image-sizing-for-claude).
 
 ### `capture_selector`
 
@@ -209,7 +211,7 @@ Captures multiple frames of a web page over time. Captures the top 1280x800 view
 |-----------|------|---------|-------------|
 | `url` | string | *(required)* | HTTP or HTTPS URL to capture |
 | `duration` | number | 10 | Total capture time in seconds (max 60) |
-| `interval` | number | 2 | Seconds between frames (min 0.5) |
+| `interval` | number | 2 | Seconds between frames (min 0.5, max 30) |
 | `waitUntil` | string | `domcontentloaded` | Page load event |
 | `waitFor` | number | 0 | Pre-capture delay in ms (max 30000) |
 | `actions` | array | — | Clicks, typing and key presses to perform before the capture; see [Page actions](#page-actions). No `--allow-js` needed |
@@ -255,15 +257,17 @@ Captures multiple frames of a web page over time. Captures the top 1280x800 view
 
 ### `get_status`
 
-Returns viewcap server version (with an npm update check), installed Puppeteer and sharp versions, whether JavaScript injection is enabled, Node version, and platform. Takes no parameters.
+Returns viewcap server version (with an npm update check), installed Puppeteer and sharp versions, whether JavaScript injection is enabled, the available page actions, the active vision tier, Node version, and platform. Takes no parameters.
 
 ```
 viewcap status
-  Server:       @icjia/viewcap v0.2.0 (latest)
+  Server:       @icjia/viewcap v0.4.2 (latest)
   Puppeteer:    v24.40.0
   sharp:        v0.34.5
   JS injection: disabled (launch with --allow-js to enable)
-  Node:         v22.22.2
+  Actions:      click, hover, fill, press, scrollTo, wait, waitForSelector, clearStorage, reload (always available; not JavaScript)
+  Vision tier:  high (images up to 2576 px / 4784 visual tokens; set with --vision-tier or VIEWCAP_VISION_TIER)
+  Node:         v24.4.0
   Platform:     darwin arm64
 ```
 
@@ -279,7 +283,7 @@ Claude reads images in 28×28-pixel patches, called visual tokens: an image cost
 viewcap sizes every image it returns to fit the active tier exactly, so nothing gets scaled again on the way in:
 
 - **Viewport screenshots** pass through at full size when they fit. A 1920×1080 capture is 2,691 tokens on the high tier, unchanged.
-- **Full pages** are tiled, and each tile is as tall as the tier allows for that width. At 1280 px wide on the high tier, that's a 2576 px tile (4,232 tokens), so a typical page needs half as many images as with the old 1072 px tiles.
+- **Full pages** are tiled, and each tile is as tall as the tier allows for that width. At 1280 px wide on the high tier, that's a 2576 px tile (4,232 tokens).
 - **Elements and screencast frames** are scaled down only if they exceed the tier.
 
 Pick the tier for the model you use:
@@ -291,8 +295,6 @@ viewcap --vision-tier standard capture https://example.com                      
 ```
 
 `get_status` (and `viewcap --help`) shows the active tier.
-
-**Before 0.3**, viewcap capped viewports and images at 1072 px, tuned for the standard tier's ~1.15-megapixel sweet spot. That made 1280, 1440 and 1920 px desktop breakpoints impossible to capture at their real width.
 
 **Token cost** scales with pixel area, not content. Higher-resolution images cost more per image, but a tier-sized tile covers more of the page, so a full page costs about the same in total while text stays sharp. If you need to save tokens, capture a smaller viewport (`width`/`height`) or a single element (`capture_selector`).
 
@@ -361,7 +363,7 @@ viewcap --allow-js capture http://localhost:3000 --js "document.querySelector('.
 viewcap --verbose capture http://localhost:3000 -o debug.png
 
 # Versions and help (plain `viewcap` at a terminal shows help too)
-viewcap --version     # viewcap v0.4.0 (Puppeteer v24.x)
+viewcap --version     # viewcap v0.4.2 (Puppeteer v24.x)
 viewcap --help        # also shows the active vision tier
 ```
 
@@ -400,7 +402,7 @@ The unit suite covers:
 - **Config constants** — sanity checks on all configuration values
 - **JS injection gate** — disabled by default, enabled with `--allow-js`
 - **Page actions** — every action type's fields and bounds, unknown types and fields rejected, plain-CSS-only selectors, key whitelist
-- **IP blocking** — localhost bypass, external hostname resolution, RFC1918 prefix coverage (all 172.16-31.x, 10.x, 192.168.x, fe80:, fd00:), public IP boundary checks
+- **IP blocking** — localhost allowed, external hostname resolution, every blocked range classified numerically (RFC1918, link-local, unique-local fc00::/7, IPv4 carried inside IPv6, bracketed IPv6 as Chromium reports it), public IP boundary checks
 - **CLI input validation** — clampInt/clampFloat with NaN, Infinity, out-of-range, OOM-level dimensions, boundary cases
 - **Symlink escape** — /tmp→/etc symlink attack, realpath verification on macOS
 - **Screencast limits** — frame count, duration caps
@@ -408,7 +410,7 @@ The unit suite covers:
 - **CLI/server routing** — subcommand detection with leading global flags, `--help`/`--version` handling
 - **Version** — single source of truth in package.json
 
-The integration suite (7 tests) drives real Chromium against a local HTTP server: operations longer than the idle timeout, idle re-arm after operations, animated WebP page count and frame delay, tile filename grouping, and `restart.js` bin routing (`--help`, `--version`, global flags before a subcommand).
+The integration suite (21 tests) drives real Chromium against a local HTTP server: operations longer than the idle timeout, idle re-arm after operations, animated WebP page count and frame delay, tile filename grouping, page actions end to end (real input, navigation by click, a redirect, click or iframe to a blocked address stopped before the request is sent, tabs opened by a click closed), and `restart.js` bin routing (`--help`, `--version`, global flags before a subcommand).
 
 ## Local development
 
@@ -436,7 +438,7 @@ cd viewcap-mcp
 npm install
 
 # 2. Register your local copy with Claude Code
-claude mcp add viewcap -s user -- node $(pwd)/src/server.js
+claude mcp add viewcap -s user -- node $(pwd)/src/restart.js
 
 # 3. Restart Claude Code
 
@@ -457,11 +459,13 @@ src/
 ├── browser.js .......... Singleton Puppeteer lifecycle + idle cleanup
 ├── capture.js .......... Screenshot, resize, tile, selector capture
 ├── screencast.js ....... Multi-frame capture + animated WebP
-├── actions.js .......... Page actions: validation + click/fill/press/… runner
-├── restart.js .......... Auto-restart wrapper with exponential backoff
+├── actions.js .......... Page actions: validation, runner, and the navigation guard
+├── vision.js ........... Visual-token maths: fit an image or a tile to the vision tier
+├── restart.js .......... Entry point (`viewcap`): CLI or auto-restarting server
 ├── cli.js .............. Commander-based standalone CLI
 ├── routing.js .......... CLI vs MCP-server invocation detection
-└── config.js ........... Constants + version + logging helper
+├── version.js .......... Installed dependency versions + npm update check
+└── config.js ........... Constants, vision tiers, blocked ranges, version, logging
 ```
 
 Six dependencies: `@modelcontextprotocol/server`, `zod`, `puppeteer`, `sharp`, `commander`, `@cfworker/json-schema`.
@@ -476,7 +480,7 @@ An adversarial red/blue team audit was conducted after the initial release. All 
 
 - **Scheme whitelist:** Only `http:` and `https:` URLs are allowed. `file://`, `data:`, `javascript:`, and all other schemes are blocked.
 - **Metadata endpoint blocklist:** AWS (`169.254.169.254`), GCP (`metadata.google.internal`), and Azure (`metadata.azure.com`) metadata endpoints are blocked.
-- **Private IP range blocklist:** All RFC1918 private ranges (`10.x`, `172.16-31.x`, `192.168.x`), IPv4 link-local (`169.254.x`), and IPv6 link-local/unique-local (`fe80:`, `fd00:`) are blocked. This prevents reaching internal network services via alternate IP encodings.
+- **Private ranges are blocked; this machine is not.** Private-network, link-local and unique-local addresses are refused (the ranges are listed below). Loopback is allowed on purpose, since capturing a local dev server is what viewcap is for: `localhost`, `127.0.0.1` and `::1` all work, whichever of them your dev server listens on.
 - **IP resolution:** Hostnames are resolved to IP addresses and checked against blocked ranges, catching hex IPs, octal IPs, IPv6-mapped addresses, and DNS wildcard services.
 - **Fail-closed DNS:** If hostname resolution fails, the request is blocked (not allowed). This prevents DNS poisoning or resolution failures from bypassing IP checks.
 - **Every navigation is checked before it is sent:** Requests are intercepted, and every navigation the page makes (the first one, each redirect hop, every iframe) goes through the same URL validation and is aborted before the request leaves if it fails. The capture then fails with `Blocked URL`.
@@ -540,10 +544,10 @@ What it can do is what a visitor with a mouse and keyboard can do on that page, 
 
 These were identified in the security audit and are accepted trade-offs:
 
-- **DNS rebinding (partial mitigation):** The URL is validated before each navigation request and again after load, and every address a name resolves to is checked, but Chromium does its own resolution afterwards, so a name that changes its answer between the check and the connection could still get through. Full mitigation would need DNS pinning or a filtering proxy.
+- **DNS rebinding (the page is not returned, but the request is made):** The URL is validated before each navigation request and again after load, and every address a name resolves to is checked, but Chromium does its own resolution afterwards. A name that changes its answer between the check and the connection is caught by the check on the connected address, so its contents are not returned; the request itself has already gone out by then. Stopping the request too would need DNS pinning or a filtering proxy.
 - **Subresources and new tabs are not validated:** Only navigations (including iframes) are checked. A page can still make the browser request images, scripts or `fetch` targets at any address, and the first request of a tab opened by a click can go out before the tab is closed. Those responses are not what the capture shows, apart from an image the page embeds, but the requests are made. Blocking them would also break pages on `localhost` that legitimately call services on a private network.
 - **`--allow-js` exfiltration:** When JS injection is enabled, injected scripts can make arbitrary network requests from the page context. Chromium does not enforce CORS in `page.evaluate()`. This is an accepted trade-off of the `--allow-js` flag.
-- **MCP SDK alpha:** The `@modelcontextprotocol/server` package is currently at v2.0.0-alpha. Will track for stable release.
+- **MCP SDK alpha:** `@modelcontextprotocol/server` is pinned at `2.0.0-alpha.2`. Will track for stable release.
 
 ## Configuration flags
 
@@ -552,6 +556,7 @@ These were identified in the security audit and are accepted trade-offs:
 | `--allow-js` | Enable JavaScript injection via the `javascript` parameter |
 | `--verbose` | Log navigation events, tile counts, timing, browser lifecycle |
 | `--quiet` | Log errors only |
+| `--vision-tier <tier>` | Size images for `high` (Claude 4.7 and later, the default) or `standard` (older models). Also `VIEWCAP_VISION_TIER` |
 | `--no-restart` | Bypass auto-restart wrapper (run server directly) |
 
 ## Browser lifecycle
@@ -564,7 +569,7 @@ ViewCap manages a singleton Puppeteer/Chromium instance:
 4. **Next request** relaunches Chromium transparently
 5. **On Claude Code exit** the server and Chromium are killed automatically
 
-First launch downloads Chromium (~170MB, cached for subsequent runs).
+Installing viewcap also installs Puppeteer, which downloads its own copy of Chrome once and caches it for later runs.
 
 ## Clean-room notice
 
