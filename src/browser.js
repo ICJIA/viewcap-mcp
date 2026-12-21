@@ -11,7 +11,25 @@ const COMMON_ARGS = [
   '--no-first-run',
 ];
 
-const LINUX_ARGS = ['--no-sandbox', '--disable-setuid-sandbox'];
+const NO_SANDBOX_ARGS = ['--no-sandbox', '--disable-setuid-sandbox'];
+
+// Chromium's sandbox is what keeps a page that exploits the renderer away
+// from the rest of the machine, so it stays on. It is turned off only when
+// asked for (VIEWCAP_NO_SANDBOX=1: some containers and CI runners cannot
+// provide one), or, on Linux, as a second try when Chromium will not start
+// with it; either way a warning is logged.
+export function launchArgs({ sandbox = true } = {}) {
+  return sandbox ? [...COMMON_ARGS] : [...COMMON_ARGS, ...NO_SANDBOX_ARGS];
+}
+// Downloads are denied: without this, a response sent as an attachment (or a
+// link with `download`) is saved to the Downloads folder under a name the
+// page chooses, so any page could write files to disk.
+export function launchOptions({ sandbox = true } = {}) {
+  return { headless: true, args: launchArgs({ sandbox }), downloadBehavior: { policy: 'deny' } };
+}
+export function sandboxDisabledByEnv(env = process.env) {
+  return ['1', 'true', 'yes'].includes(String(env.VIEWCAP_NO_SANDBOX ?? '').toLowerCase());
+}
 
 let browser = null;
 let idleTimer = null;
@@ -37,17 +55,32 @@ function armIdleTimer() {
 }
 
 async function launchBrowser() {
-  const args = process.platform === 'linux'
-    ? [...COMMON_ARGS, ...LINUX_ARGS]
-    : COMMON_ARGS;
-
   intentionalClose = false;
 
-  try {
-    browser = await puppeteer.launch({ headless: true, args });
-  } catch (err) {
-    throw new Error('Failed to launch Chromium — is puppeteer installed?');
+  if (sandboxDisabledByEnv()) {
+    console.error('[viewcap] WARNING: Chromium sandbox DISABLED (VIEWCAP_NO_SANDBOX). Pages run with your account\'s full access if they exploit the browser.');
+    try {
+      browser = await puppeteer.launch(launchOptions({ sandbox: false }));
+    } catch {
+      throw new Error('Failed to launch Chromium — is puppeteer installed?');
+    }
+  } else {
+    try {
+      browser = await puppeteer.launch(launchOptions());
+    } catch {
+      // Linux hosts that forbid unprivileged user namespaces, and containers
+      // running as root, cannot start the sandbox. Start without it rather
+      // than not at all, and say so.
+      if (process.platform !== 'linux') throw new Error('Failed to launch Chromium — is puppeteer installed?');
+      console.error('[viewcap] WARNING: Chromium would not start with its sandbox on this system; starting WITHOUT it. Pages run with your account\'s full access if they exploit the browser. Set VIEWCAP_NO_SANDBOX=1 to skip the first attempt.');
+      try {
+        browser = await puppeteer.launch(launchOptions({ sandbox: false }));
+      } catch {
+        throw new Error('Failed to launch Chromium — is puppeteer installed?');
+      }
+    }
   }
+
 
   browser.on('disconnected', () => {
     if (!intentionalClose) {

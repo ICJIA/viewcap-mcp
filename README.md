@@ -33,7 +33,7 @@ ViewCap replaces Chrome MCP's screenshot capability with a purpose-built, reliab
 
 ### Prerequisites
 
-- **Node.js >= 18** (check with `node --version`)
+- **Node.js >= 22.12** (check with `node --version`)
 - **Claude Code**, **Cursor**, or any MCP-compatible client
 
 ### Option 1: npx (recommended, no install needed)
@@ -474,13 +474,34 @@ Six dependencies: `@modelcontextprotocol/server`, `zod`, `puppeteer`, `sharp`, `
 
 ViewCap runs locally over stdio — no network listener, no ports, no remote attack surface. Security mitigations focus on preventing misuse through prompt injection.
 
-An adversarial red/blue team audit was conducted after the initial release. All critical and high findings were fixed in v0.1.1. See [CHANGELOG.md](CHANGELOG.md) for the full list.
+An adversarial red/blue team audit was conducted after the initial release (fixed in v0.1.1), and a second one on 21 December 2026 against v0.4.3 (fixed in v0.5.0). See [CHANGELOG.md](CHANGELOG.md) for the full list.
+
+### Security audit, December 2026
+
+The red team read all of the source and attacked the tool as three people would: someone who gets a prompt into the assistant that calls viewcap, the owner of a web page viewcap is asked to capture, and another program on the same machine. Each finding below was reproduced against the real tool before it was fixed, and checked again afterwards, unless it says otherwise.
+
+| # | Severity | What the red team found | What the blue team did |
+|---|----------|-------------------------|------------------------|
+| 1 | High | **Dependencies with published advisories.** `npm audit` reported seven: `sharp` 0.34 (flaws in the image libraries it bundles: libvips, libheif, librsvg), `extract-zip` through Puppeteer 24 (an archive could write files outside its folder), and `basic-ftp`, `ip-address`, `js-yaml` and `semver` further down. viewcap hands sharp only PNGs that its own Chromium produced, which limits the image-library flaws, but nothing should ship with a known advisory. | `sharp` 0.35.6, Puppeteer 26.3.0, the rest brought up by `npm audit fix`. `npm audit` now reports none. Puppeteer 26 needs **Node 22.12 or later**, so viewcap does too. |
+| 2 | High | **A page could write files to your disk.** A page that answered with an attachment, or clicked its own `download` link, had the file saved to `~/Downloads` under a name the page chose. Reproduced: one capture, one file written. | Downloads are denied in every browser viewcap starts. The same pages now write nothing. |
+| 3 | Medium | **A public page could take the capture to this machine.** Loopback is allowed so that a local dev server can be captured, but it was allowed for every capture. A public page that redirected to `http://127.0.0.1:…` (or loaded it in an iframe, or reached it by a click) was followed there, so a service on your machine could end up in a screenshot you asked for of something else. Reproduced with a public redirect: v0.4.3 connected to `127.0.0.1`. | What a capture may reach is now decided by the URL it was asked for. A capture pointed at this machine works as before. A capture pointed at a public page refuses any navigation to loopback, at every hop, and fails with `Blocked URL`. |
+| 4 | Medium | **A public page could make the browser send requests to your network.** Only navigations were checked, so images, scripts and `fetch` calls aimed at this machine, a private address or a metadata endpoint were sent. This was listed under Known limitations. | For a capture of a public page those requests are no longer sent; the capture carries on without them. A local page calling services on its own network is the ordinary case in development and is left alone. |
+| 5 | Medium | **On Linux, Chromium ran with its sandbox off**, always. The sandbox is what keeps a page that exploits the browser away from the rest of the machine. | The sandbox stays on. If Chromium will not start with it (some containers and CI runners), viewcap starts without it and prints a warning; `VIEWCAP_NO_SANDBOX=1` asks for that outright. macOS and Windows always had the sandbox on. Checked by unit test and on macOS only: no Linux machine was used in this audit. |
+| 6 | Low | **The output folder was compared by text.** A folder was accepted if its path began with your home folder's, so `/Users/alice-old/…` passed for `/Users/alice`, and `/tmpfoo` for `/tmp`. | Compared by path component. |
+| 7 | Low | **`capture_selector` accepted Puppeteer's own selector syntax** (`::-p-xpath(…)`, `::-p-text(…)`), which page actions already refused. Reproduced: both captured an element. Not a way to run code, but more than the tool says it offers. | Plain CSS only, as for page actions. |
+| 8 | Low | **The launcher started whatever `node` came first on `PATH`.** | It starts the same Node binary that is running it. |
+| 9 | Note | The MCP SDK was a pre-release (`2.0.0-alpha.2`). | Now the stable 2.6.0. |
+
+Looked at and found sound: the address checks (decimal, hex and octal forms, IPv4 carried inside IPv6, bracketed IPv6), the fail-closed DNS check, the action vocabulary (no caller string reaches the page as code), error text (no paths or stack traces), and a very tall page (400,000 px: Chromium refuses it and viewcap returns an error at about 230 MB of memory, with nothing written).
+
+Still open, by decision, are the items under [Known limitations](#known-limitations).
 
 ### SSRF prevention
 
 - **Scheme whitelist:** Only `http:` and `https:` URLs are allowed. `file://`, `data:`, `javascript:`, and all other schemes are blocked.
 - **Metadata endpoint blocklist:** AWS (`169.254.169.254`), GCP (`metadata.google.internal`), and Azure (`metadata.azure.com`) metadata endpoints are blocked.
-- **Private ranges are blocked; this machine is not.** Private-network, link-local and unique-local addresses are refused (the ranges are listed below). Loopback is allowed on purpose, since capturing a local dev server is what viewcap is for: `localhost`, `127.0.0.1` and `::1` all work, whichever of them your dev server listens on.
+- **Private ranges are blocked; this machine is not, when you point at it.** Private-network, link-local and unique-local addresses are refused (the ranges are listed below). Loopback is allowed on purpose, since capturing a local dev server is what viewcap is for: `localhost`, `127.0.0.1` and `::1` all work, whichever of them your dev server listens on.
+- **A public page cannot reach this machine.** When the URL you asked for is not on this machine, the capture refuses every navigation to loopback (a redirect, an iframe, a click), and does not send the page's image, script or `fetch` requests to loopback, private or metadata addresses.
 - **IP resolution:** Hostnames are resolved to IP addresses and checked against blocked ranges, catching hex IPs, octal IPs, IPv6-mapped addresses, and DNS wildcard services.
 - **Fail-closed DNS:** If hostname resolution fails, the request is blocked (not allowed). This prevents DNS poisoning or resolution failures from bypassing IP checks.
 - **Every navigation is checked before it is sent:** Requests are intercepted, and every navigation the page makes (the first one, each redirect hop, every iframe) goes through the same URL validation and is aborted before the request leaves if it fails. The capture then fails with `Blocked URL`.
@@ -508,7 +529,7 @@ What it can do is what a visitor with a mouse and keyboard can do on that page, 
 
 ### Directory traversal prevention
 
-- Output paths are validated against the user's home directory and `/tmp` only.
+- Output paths are validated against the user's home directory and `/tmp` only, compared by path component (a folder that merely starts with the same letters is not inside).
 - The deepest existing ancestor directory is resolved via `realpathSync` **before** any new directories are created, preventing TOCTOU symlink swap attacks.
 - After creation, the final path is re-verified against allowed roots (belt and suspenders).
 
@@ -545,9 +566,10 @@ What it can do is what a visitor with a mouse and keyboard can do on that page, 
 These were identified in the security audit and are accepted trade-offs:
 
 - **DNS rebinding (the page is not returned, but the request is made):** The URL is validated before each navigation request and again after load, and every address a name resolves to is checked, but Chromium does its own resolution afterwards. A name that changes its answer between the check and the connection is caught by the check on the connected address, so its contents are not returned; the request itself has already gone out by then. Stopping the request too would need DNS pinning or a filtering proxy.
-- **Subresources and new tabs are not validated:** Only navigations (including iframes) are checked. A page can still make the browser request images, scripts or `fetch` targets at any address, and the first request of a tab opened by a click can go out before the tab is closed. Those responses are not what the capture shows, apart from an image the page embeds, but the requests are made. Blocking them would also break pages on `localhost` that legitimately call services on a private network.
+- **A local page's own requests, and new tabs, are not validated:** When the capture is of a page on this machine, its images, scripts and `fetch` calls go wherever the page sends them, because pages in development legitimately call services on a private network. For any capture, the first request of a tab opened by a click can go out before the tab is closed.
+- **Captures share one browser profile while the browser is running:** cookies and storage set by one page are still there for the next capture, until the browser closes after 60 seconds idle. The `clearStorage` action clears a page's storage.
+- **Without a sandbox, a browser exploit reaches your account:** if viewcap had to start Chromium without its sandbox (it prints a warning), capture only pages you trust.
 - **`--allow-js` exfiltration:** When JS injection is enabled, injected scripts can make arbitrary network requests from the page context. Chromium does not enforce CORS in `page.evaluate()`. This is an accepted trade-off of the `--allow-js` flag.
-- **MCP SDK alpha:** `@modelcontextprotocol/server` is pinned at `2.0.0-alpha.2`. Will track for stable release.
 
 ## Configuration flags
 
@@ -558,6 +580,7 @@ These were identified in the security audit and are accepted trade-offs:
 | `--quiet` | Log errors only |
 | `--vision-tier <tier>` | Size images for `high` (Claude 4.7 and later, the default) or `standard` (older models). Also `VIEWCAP_VISION_TIER` |
 | `--no-restart` | Bypass auto-restart wrapper (run server directly) |
+| `VIEWCAP_NO_SANDBOX=1` (environment) | Start Chromium without its sandbox, for containers and CI runners that cannot provide one. Prints a warning. Capture only pages you trust |
 
 ## Browser lifecycle
 
