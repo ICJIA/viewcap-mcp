@@ -42,7 +42,13 @@ for (const [network, prefix, family] of CONFIG.BLOCKED_SUBNETS) {
 // IPv4-mapped (::ffff:10.0.0.1, ::ffff:a00:1), NAT64 (64:ff9b::/96) and 6to4
 // (2002::/16). NAT64 is how IPv6-only networks reach ordinary sites, so it is
 // unwrapped rather than refused outright.
+//
+// Chromium reports the address a response came from with an IPv6 address in
+// brackets ("[::1]"). The brackets are removed first: left on, every IPv6
+// address was "not an IP address" and so blocked, loopback and public alike.
 function isBlockedAddress(address) {
+  // Only an IPv6 address is ever written in brackets; anything else in them is not an address.
+  if (typeof address === 'string' && address.startsWith('[') && address.endsWith(']') && isIP(address.slice(1, -1).split('%')[0]) === 6) address = address.slice(1, -1);
   const family = isIP(address);
   if (family === 4) return blockList.check(address, 'ipv4');
   if (family !== 6) return true;

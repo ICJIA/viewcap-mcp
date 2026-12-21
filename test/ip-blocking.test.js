@@ -115,14 +115,18 @@ describe('isBlockedAddress — numeric classification', () => {
     '64:ff9b:1::a9fe:a9fe', '64:ff9b:1::a00:1', '64:ff9b:1::808:808',
     // zone id does not hide a link-local address
     'fe80::1%en0',
+    // in brackets, as Chromium reports the address a response came from: still judged by the address
+    '[fe80::1]', '[fc00::1]', '[::ffff:10.0.0.1]', '[64:ff9b:1::a00:1]',
     // not an address at all: fail closed
-    '', 'not-an-ip', '10.0.0', '999.1.1.1',
+    '', 'not-an-ip', '10.0.0', '999.1.1.1', '[]', '[not-an-ip]', '[10.0.0.1', '[127.0.0.1]',
   ];
   const allowed = [
     '127.0.0.1', '::1', '93.184.215.14', '8.8.8.8', '172.15.255.255', '172.32.0.1', '11.0.0.1',
     '2606:2800:220:1:248:1893:25c8:1946', 'fec0::1', '::ffff:8.8.8.8', '::ffff:808:808',
     // NAT64 / 6to4 wrapping a public address stays allowed
     '64:ff9b::808:808', '64:ff9b::8.8.8.8', '2002:808:808::1', '198.17.255.255', '198.20.0.1', '1.0.0.1',
+    // in brackets, as Chromium reports them: IPv6 loopback and a public IPv6 address
+    '[::1]', '[2606:2800:220:1:248:1893:25c8:1946]',
   ];
   for (const ip of blocked) {
     it(`blocks ${ip || '(empty)'}`, () => assert.equal(isBlockedAddress(ip), true));
