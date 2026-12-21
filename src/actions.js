@@ -53,6 +53,11 @@ function fail(index, type, message) {
 // Puppeteer's selector engine), so its extensions would not work anyway; they
 // are refused up front so the caller gets a clear message. Puppeteer accepts
 // both "name/" and "name=" prefixes for its query handlers.
+// True for a selector that uses one of Puppeteer's own extensions.
+export function usesSelectorExtension(selector) {
+  return /::-p-|>>>|^\s*(xpath|pierce|text|aria)\s*[=/]/i.test(selector);
+}
+
 function checkSelector(selector, index, type) {
   if (typeof selector !== 'string' || selector.trim() === '') {
     throw fail(index, type, 'selector must be a non-empty string');
@@ -60,7 +65,7 @@ function checkSelector(selector, index, type) {
   if (selector.length > CONFIG.SELECTOR_MAX_LENGTH) {
     throw fail(index, type, 'selector too long');
   }
-  if (/::-p-|>>>|^\s*(xpath|pierce|text|aria)\s*[=/]/i.test(selector)) {
+  if (usesSelectorExtension(selector)) {
     throw fail(index, type, 'only plain CSS selectors are allowed');
   }
 }
@@ -212,7 +217,7 @@ async function runStep(page, action) {
       }
       // Select what is there, delete it, then type — real key events, so
       // framework input handlers fire as they would for a person.
-      await el.click({ clickCount: 3 });
+      await el.click({ count: 3 });
       await page.keyboard.press('Backspace');
       if (action.value !== '') await el.type(action.value);
       return;
@@ -264,7 +269,8 @@ function withDeadline(promise, ms) {
 // had gone out, and would not see iframes at all.
 const WEB_SCHEMES = /^https?:/i;
 
-export async function guardNavigation(page, validateUrl, isBlockedAddress) {
+export async function guardNavigation(page, policy) {
+  const { validate: validateUrl, isBlockedAddress, allowsSubresource } = policy;
   const state = { blocked: false };
   await page.setRequestInterception(true);
   page.on('request', async (req) => {
@@ -283,6 +289,12 @@ export async function guardNavigation(page, validateUrl, isBlockedAddress) {
             return;
           }
         }
+      } else if (allowsSubresource && !(await allowsSubresource(req.url()))) {
+        // An image, script or fetch aimed at this machine or a private
+        // address, from a public page: not sent. The capture carries on;
+        // the page simply does not get that resource.
+        await req.abort('blockedbyclient');
+        return;
       }
       await req.continue();
     } catch {

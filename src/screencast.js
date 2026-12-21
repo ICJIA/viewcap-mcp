@@ -8,7 +8,7 @@ import { validateActions, runActions, guardNavigation, assertNoBlockedNavigation
 
 // Import validation helpers and shared queue from capture.js
 import { _test, enqueue } from './capture.js';
-const { validateUrl, validateOutputDir, handleJsInjection, isBlockedAddress } = _test;
+const { validateUrl, validateOutputDir, handleJsInjection, navigationPolicy } = _test;
 
 export function takeScreencast(params) {
   return enqueue(() => _takeScreencast(params));
@@ -32,17 +32,19 @@ async function _takeScreencast({ url, duration, interval, waitUntil, waitFor, ac
   let guard = null;
   try {
     const { width: vw, height: vh } = CONFIG.DEFAULT_VIEWPORT;
+    // What this capture may reach, decided by the URL it was asked for.
+    const policy = await navigationPolicy(url);
     page = await getPage(vw, vh);
     // Every navigation (redirect hops and iframes included) is checked
     // before its request is sent, from the first one on.
-    guard = await guardNavigation(page, validateUrl, isBlockedAddress);
+    guard = await guardNavigation(page, policy);
     await page.goto(url, { waitUntil, timeout: CONFIG.NAV_TIMEOUT });
 
     // Post-navigation recheck
-    await validateUrl(page.url());
+    await policy.validate(page.url());
 
     // Page actions (click, fill, …) run first; waitFor then lets the result settle.
-    if (actions) await runActions(page, actions, { validateUrl, guard });
+    if (actions) await runActions(page, actions, { validateUrl: policy.validate, guard });
 
     if (waitFor > 0) {
       await new Promise(r => setTimeout(r, Math.min(waitFor, CONFIG.WAIT_FOR_MAX)));

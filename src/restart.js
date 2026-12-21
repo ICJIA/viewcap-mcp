@@ -18,7 +18,7 @@ const isCliMode = isCliInvocation(args, Boolean(process.stdin.isTTY));
 
 if (isCliMode) {
   // CLI mode — run cli.js directly, no restart wrapper
-  const proc = spawn('node', [cliPath, ...args], { stdio: 'inherit' });
+  const proc = spawn(process.execPath, [cliPath, ...args], { stdio: 'inherit' });
   proc.on('exit', (code) => process.exit(code ?? 1));
   proc.on('error', (err) => {
     console.error(`[viewcap] Failed to start CLI: ${err.message}`);
@@ -27,7 +27,7 @@ if (isCliMode) {
 } else if (args.includes('--no-restart')) {
   // MCP server without restart wrapper (for debugging)
   const filteredArgs = args.filter(a => a !== '--no-restart');
-  const proc = spawn('node', [serverPath, ...filteredArgs], {
+  const proc = spawn(process.execPath, [serverPath, ...filteredArgs], {
     stdio: 'inherit',
   });
   proc.on('exit', (code) => process.exit(code ?? 1));
@@ -57,7 +57,7 @@ if (isCliMode) {
 
     console.error(`[viewcap] Starting server${restartTimes.length > 0 ? ` (restart #${restartTimes.length}, backoff ${backoff}ms)` : ''}...`);
 
-    child = spawn('node', [serverPath, ...args], {
+    child = spawn(process.execPath, [serverPath, ...args], {
       stdio: 'inherit',
     });
 

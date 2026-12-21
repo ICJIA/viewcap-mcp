@@ -8,7 +8,7 @@ import { createHash } from 'crypto';
 import { CONFIG, getVisionLimits } from './config.js';
 import { maxTileHeight, fitBuffer } from './vision.js';
 import { getPage, closePage } from './browser.js';
-import { validateActions, runActions, guardNavigation, assertNoBlockedNavigation, explainFailure } from './actions.js';
+import { validateActions, runActions, guardNavigation, assertNoBlockedNavigation, explainFailure, usesSelectorExtension } from './actions.js';
 
 let allowJs = false;
 export function setAllowJs(flag) { allowJs = flag; }
@@ -112,6 +112,84 @@ async function isBlockedIp(hostname) {
   }
 }
 
+// Loopback: this machine. Allowed, because capturing a local dev server is
+// what viewcap is for, but only for a capture that was pointed there.
+const loopbackList = new BlockList();
+loopbackList.addSubnet('127.0.0.0', 8, 'ipv4');
+loopbackList.addAddress('::1', 'ipv6');
+
+function isLoopbackAddress(address) {
+  if (typeof address !== 'string') return false;
+  if (address.startsWith('[') && address.endsWith(']')) address = address.slice(1, -1);
+  const family = isIP(address);
+  if (family === 4) return loopbackList.check(address, 'ipv4');
+  if (family !== 6) return false;
+  const embedded = embeddedIPv4(address);
+  if (embedded) return loopbackList.check(embedded, 'ipv4');
+  return loopbackList.check(address, 'ipv6');
+}
+
+// Does this URL lead to this machine? By name (localhost, *.localhost), by
+// literal address, or because the name resolves to a loopback address (an
+// /etc/hosts entry such as myapp.test).
+async function isLoopbackUrl(url) {
+  let hostname;
+  try {
+    hostname = new URL(url).hostname;
+  } catch {
+    return false;
+  }
+  if (CONFIG.LOCALHOST_HOSTS.includes(hostname) || hostname === 'localhost.' || /\.localhost\.?$/i.test(hostname)) return true;
+  if (isLoopbackAddress(hostname)) return true;
+  try {
+    const addresses = await lookup(hostname, { all: true });
+    return addresses.some(({ address }) => isLoopbackAddress(address));
+  } catch {
+    return false;
+  }
+}
+
+// The rules for one capture, fixed by the URL it was asked for.
+//
+// A capture pointed at this machine may go anywhere a URL may. A capture
+// pointed at a public page may NOT be taken to this machine by that page:
+// not by a redirect, not by a click, not in an iframe, and not for an image
+// or a script. Otherwise a hostile page could put a local service (an admin
+// panel, a database console) into a screenshot the caller asked for of
+// something else, or make requests to it. The same goes for private-network
+// and metadata addresses requested as subresources.
+async function navigationPolicy(startUrl) {
+  const local = await isLoopbackUrl(startUrl);
+  const verdicts = new Map(); // origin -> allowed?, for subresources
+  return {
+    local,
+    validate: async (url) => {
+      const href = await validateUrl(url);
+      if (!local && await isLoopbackUrl(url)) throw new Error('Blocked URL');
+      return href;
+    },
+    isBlockedAddress: (address) => isBlockedAddress(address) || (!local && isLoopbackAddress(address)),
+    // Subresources (images, scripts, fetch): only checked for a capture of a
+    // public page. A local page calling services on its own network is the
+    // ordinary case in development, and is left alone.
+    allowsSubresource: async (url) => {
+      if (local) return true;
+      let parsed;
+      try {
+        parsed = new URL(url);
+      } catch {
+        return true;
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return true; // data:, blob:
+      if (verdicts.has(parsed.origin)) return verdicts.get(parsed.origin);
+      let ok = true;
+      if (CONFIG.BLOCKED_HOSTNAMES.includes(parsed.hostname) || await isLoopbackUrl(url) || await isBlockedIp(parsed.hostname)) ok = false;
+      verdicts.set(parsed.origin, ok);
+      return ok;
+    },
+  };
+}
+
 async function validateUrl(url) {
   const parsed = new URL(url);
 
@@ -141,9 +219,15 @@ function validateOutputDir(dir) {
   const home = os.homedir();
   const realHome = fs.realpathSync(home);
   const realTmp = fs.realpathSync('/tmp');
+  // Inside `root`, or `root` itself: compared by path component, so that
+  // "/Users/alice-old" is not taken for a folder inside "/Users/alice".
+  const within = (child, root) => {
+    const rel = path.relative(root, child);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  };
 
   // Logical path check (fast reject for obvious violations)
-  if (!resolved.startsWith(home) && !resolved.startsWith('/tmp') && !resolved.startsWith('/private/tmp')) {
+  if (!within(resolved, home) && !within(resolved, '/tmp') && !within(resolved, '/private/tmp')) {
     throw new Error('Output directory is outside allowed paths');
   }
 
@@ -154,7 +238,7 @@ function validateOutputDir(dir) {
     existing = path.dirname(existing);
   }
   const realExisting = fs.realpathSync(existing);
-  if (!realExisting.startsWith(realHome) && !realExisting.startsWith(realTmp)) {
+  if (!within(realExisting, realHome) && !within(realExisting, realTmp)) {
     throw new Error('Output directory is outside allowed paths');
   }
 
@@ -163,7 +247,7 @@ function validateOutputDir(dir) {
   const real = fs.realpathSync(resolved);
 
   // Final check on the created path (belt and suspenders)
-  if (!real.startsWith(realHome) && !real.startsWith(realTmp)) {
+  if (!within(real, realHome) && !within(real, realTmp)) {
     throw new Error('Output directory is outside allowed paths');
   }
 
@@ -219,17 +303,19 @@ async function _takeScreenshot({ url, width, height, fullPage, waitUntil, waitFo
   let page;
   let guard = null;
   try {
+    // What this capture may reach, decided by the URL it was asked for.
+    const policy = await navigationPolicy(url);
     page = await getPage(width, height);
     // Every navigation (redirect hops and iframes included) is checked
     // before its request is sent, from the first one on.
-    guard = await guardNavigation(page, validateUrl, isBlockedAddress);
+    guard = await guardNavigation(page, policy);
     await page.goto(url, { waitUntil, timeout: CONFIG.NAV_TIMEOUT });
 
     // Post-navigation recheck
-    await validateUrl(page.url());
+    await policy.validate(page.url());
 
     // Page actions (click, fill, …) run first; waitFor then lets the result settle.
-    if (actions) await runActions(page, actions, { validateUrl, guard });
+    if (actions) await runActions(page, actions, { validateUrl: policy.validate, guard });
 
     if (waitFor > 0) {
       await new Promise(r => setTimeout(r, Math.min(waitFor, CONFIG.WAIT_FOR_MAX)));
@@ -317,6 +403,11 @@ async function _captureSelector({ url, selector, width, height, waitUntil, waitF
   if (selector.length > CONFIG.SELECTOR_MAX_LENGTH) {
     throw new Error('Selector too long');
   }
+  // Plain CSS only, as for page actions: Puppeteer's own selector syntax
+  // (XPath, text, shadow-piercing) is not part of what this tool offers.
+  if (usesSelectorExtension(selector)) {
+    throw new Error('Only plain CSS selectors are allowed');
+  }
 
   let outputDir;
   if (directory) {
@@ -330,17 +421,19 @@ async function _captureSelector({ url, selector, width, height, waitUntil, waitF
   let page;
   let guard = null;
   try {
+    // What this capture may reach, decided by the URL it was asked for.
+    const policy = await navigationPolicy(url);
     page = await getPage(width, height);
     // Every navigation (redirect hops and iframes included) is checked
     // before its request is sent, from the first one on.
-    guard = await guardNavigation(page, validateUrl, isBlockedAddress);
+    guard = await guardNavigation(page, policy);
     await page.goto(url, { waitUntil, timeout: CONFIG.NAV_TIMEOUT });
 
     // Post-navigation recheck
-    await validateUrl(page.url());
+    await policy.validate(page.url());
 
     // Page actions (click, fill, …) run first; waitFor then lets the result settle.
-    if (actions) await runActions(page, actions, { validateUrl, guard });
+    if (actions) await runActions(page, actions, { validateUrl: policy.validate, guard });
 
     if (waitFor > 0) {
       await new Promise(r => setTimeout(r, Math.min(waitFor, CONFIG.WAIT_FOR_MAX)));
@@ -384,6 +477,9 @@ export { enqueue };
 export const _test = {
   validateUrl,
   validateOutputDir,
+  navigationPolicy,
+  isLoopbackUrl,
+  isLoopbackAddress,
   calculateTilePositions,
   handleJsInjection,
   isBlockedIp,

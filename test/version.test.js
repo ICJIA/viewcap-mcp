@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'module';
+import fs from 'node:fs';
 import { readPackageVersion, npmBinary } from '../src/version.js';
 
 const require = createRequire(import.meta.url);
@@ -15,7 +16,9 @@ describe('readPackageVersion', () => {
   });
 
   it('resolves sharp version too', () => {
-    const expected = require('sharp/package.json').version;
+    // sharp does not export its package.json, so read the file directly.
+    const file = new URL('../node_modules/sharp/package.json', import.meta.url);
+    const expected = JSON.parse(fs.readFileSync(file, 'utf8')).version;
     assert.equal(readPackageVersion('sharp'), expected);
   });
 

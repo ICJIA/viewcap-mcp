@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.0 — 2026-12-21
+
+A security release, from a red/blue team audit of 0.4.3. The findings and what was done about each are in the README under Security.
+
+### Security
+
+- **Downloads are denied.** A page that answered with an attachment, or clicked its own `download` link, had a file saved to `~/Downloads` under a name it chose.
+- **A public page can no longer take a capture to this machine.** Loopback stays allowed for a capture pointed at it. A capture of a public page now refuses any navigation to loopback (redirect, iframe, click) with `Blocked URL`, and does not send that page's image, script or `fetch` requests to loopback, private or metadata addresses.
+- **Chromium's sandbox stays on under Linux.** It was always off there. If Chromium will not start with it, viewcap starts without it and prints a warning; `VIEWCAP_NO_SANDBOX=1` asks for that outright.
+- **Dependencies with advisories upgraded:** `sharp` 0.35.6, Puppeteer 26.3.0, and `basic-ftp`, `ip-address`, `js-yaml`, `semver`. `npm audit` reports none.
+- **The output folder is compared by path component,** so `/Users/alice-old` no longer passes for a folder inside `/Users/alice`.
+- **`capture_selector` takes plain CSS only,** as page actions do; Puppeteer's `::-p-xpath(…)` and `::-p-text(…)` are refused.
+- **The launcher runs the Node binary that started it,** not the first `node` on `PATH`.
+
+### Changed
+
+- **Node 22.12 or later is required** (Puppeteer 26 needs it). It was Node 18.
+- `@modelcontextprotocol/server` 2.6.0, the stable release, in place of `2.0.0-alpha.2`.
+
 ## 0.4.3 — 2026-12-21
 
 ### Documentation
