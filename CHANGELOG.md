@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3 — 2026-12-21
+
+### Documentation
+
+- **README brought up to date.** Corrects where Claude Code keeps MCP servers (`~/.claude.json` or a project's `.mcp.json`), the local-clone command (the entry point is `src/restart.js`), the `get_status` sample, the integration test count, and the security notes on blocked ranges, loopback and DNS rebinding. Adds `--vision-tier` to the flags table. Removes notes about versions before 0.3. No code changes.
+
 ## 0.4.2 — 2026-12-21
 
 ### Fixed
