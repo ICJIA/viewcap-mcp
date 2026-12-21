@@ -8,6 +8,7 @@ A security release, from a red/blue team audit of 0.4.3. The findings and what w
 
 - **Downloads are denied.** A page that answered with an attachment, or clicked its own `download` link, had a file saved to `~/Downloads` under a name it chose.
 - **A public page can no longer take a capture to this machine.** Loopback stays allowed for a capture pointed at it. A capture of a public page now refuses any navigation to loopback (redirect, iframe, click) with `Blocked URL`, and does not send that page's image, script or `fetch` requests to loopback, private or metadata addresses.
+- WebSocket connections are outside viewcap's request check. Chromium's Local Network Access rule refuses them from a public page to this machine (tested on Chrome 160); the README lists this under Known limitations.
 - **Chromium's sandbox stays on under Linux.** It was always off there. If Chromium will not start with it, viewcap starts without it and prints a warning; `VIEWCAP_NO_SANDBOX=1` asks for that outright.
 - **Dependencies with advisories upgraded:** `sharp` 0.35.6, Puppeteer 26.3.0, and `basic-ftp`, `ip-address`, `js-yaml`, `semver`. `npm audit` reports none.
 - **The output folder is compared by path component,** so `/Users/alice-old` no longer passes for a folder inside `/Users/alice`.
