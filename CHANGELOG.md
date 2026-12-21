@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2 — 2026-12-21
+
+### Fixed
+
+- **Pages served over IPv6 are captured again, `localhost` on `::1` included.** The check added in 0.4.1 on the address a navigation connected to was given IPv6 addresses in brackets (`[::1]`), as Chromium reports them, read them as "not an IP address" and failed the capture with "Blocked URL: the page tried to navigate to a blocked address". This hit any dev server listening on `::1` (Node's default for `localhost` on many machines) and any public site reached over IPv6. The brackets are now removed before the address is judged; blocked IPv6 ranges are still blocked in either form.
+
 ## 0.4.1 — 2026-12-20
 
 ### Security
